@@ -193,13 +193,14 @@ class ApiRequestHelper {
   /// headers only to the hops allowed to receive them.
   ///
   /// {@template web_redirects}
-  /// On the web, throws an [http.ClientException] on any redirect the
-  /// browser would follow (a 3xx with a `Location`) when the request carries
-  /// the default headers: always in debug and profile builds, and in release
-  /// builds only to a Charge+ host. Its message is the browser's generic
-  /// fetch failure, the same as for a network error. A release-build request
-  /// to another host goes without them and follows redirects as the browser
-  /// does. The [http.ClientException] is not retried.
+  /// On the web, a request that carries the default headers throws an
+  /// [http.ClientException] on any redirect the browser would follow, which
+  /// is a 3xx with a `Location`. Every debug and profile build sends the
+  /// default headers, and a release build sends them only to a Charge+ host.
+  /// The exception's message is the browser's generic fetch failure, the same
+  /// as for a network error, and the call does not retry it. A release-build
+  /// request to another host goes without the default headers and follows
+  /// redirects as the browser does.
   /// {@endtemplate}
   Future<dynamic> get({
     required Uri uri,
