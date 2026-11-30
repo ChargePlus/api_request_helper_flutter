@@ -161,11 +161,15 @@ class RequestFunctions {
   /// (the default), or an empty map otherwise. Other statuses throw a
   /// [ServiceException] based on the HTTP status alone.
   ///
-  /// A non-empty body must be a JSON object with a numeric status if it
-  /// overrides HTTP 200, or this throws a [FormatException]. For a valid
-  /// envelope, the same success statuses return its result or the full map
-  /// according to [isResult]. Other effective statuses throw a
-  /// [ServiceException].
+  /// A non-empty body must be a JSON object. For HTTP 200, a present body
+  /// status that differs from numeric 200 must be an integer or a string
+  /// that parses as a base-10 integer after trimming. Invalid bodies or
+  /// statuses throw a [FormatException]. Numeric 200, including 200.0,
+  /// keeps the HTTP status. On the web a JSON number with no fractional
+  /// part (such as 422.0) is an integer, so it is accepted there. The same
+  /// success statuses return the result or
+  /// the full map according to [isResult]. Other effective statuses throw
+  /// a [ServiceException].
   ///
   /// Parameters:
   /// - [responseBody] The body of the HTTP response
@@ -220,16 +224,19 @@ class RequestFunctions {
     /// If the status code is 200 but the 'status' field in the response body
     /// is not 200, use the body's status as the effective status code
     var effectiveStatusCode = statusCode;
+    final bodyStatus = mappedResponse['status'];
     if (statusCode == 200 &&
         mappedResponse.containsKey('status') &&
-        mappedResponse['status'] != 200) {
-      final bodyStatus = num.tryParse(mappedResponse['status'].toString());
-      if (bodyStatus == null) {
-        // No value: a status that is not a number is not trusted to be safe
-        // to print.
-        throw const FormatException('The response body status is not a number');
+        bodyStatus != 200) {
+      final parsedStatus = bodyStatus is String
+          ? int.tryParse(bodyStatus.trim(), radix: 10)
+          : bodyStatus;
+      if (parsedStatus is! int) {
+        throw const FormatException(
+          'The response body status is not an integer',
+        );
       }
-      effectiveStatusCode = bodyStatus;
+      effectiveStatusCode = parsedStatus;
     }
 
     /// Emit the status code to the status controller

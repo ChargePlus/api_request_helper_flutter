@@ -106,10 +106,13 @@ String _body(Random random) {
       // JSON, but not the envelope.
       return json.encode(_value(random, 3));
     default:
-      final status = [
+      final statuses = [
         200, 400, 422, 500, 204, '422', 'ok', 422.0, null, true, //
-        {'a': 1}, _marker(random),
-      ][random.nextInt(12)];
+        {'a': 1}, <Object?>[], _marker(random),
+        'NaN', 'Infinity', '1e3', '200.0', '0x1F', //
+        ' 422 ', '+422', '200', '+200', ' 200 ', '-1', 200.0,
+      ];
+      final status = statuses[random.nextInt(statuses.length)];
       return json.encode({
         if (random.nextBool()) 'status': status,
         if (random.nextInt(3) > 0) 'message': _value(random, 1),

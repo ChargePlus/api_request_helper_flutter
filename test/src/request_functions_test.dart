@@ -227,6 +227,91 @@ void main() {
       });
     });
 
+    group('getResponse with an HTTP 200 body status', () {
+      final uri = Uri.parse('https://example.com/api');
+      late StreamController<num> controller;
+      late Future<List<num>> emittedStatuses;
+
+      setUp(() {
+        controller = StreamController<num>();
+        emittedStatuses = controller.stream.toList();
+      });
+
+      tearDown(() => controller.close());
+
+      dynamic call(String status) => RequestFunctions.getResponse(
+        responseBody: '{"status":$status,"result":"success"}',
+        statusCode: 200,
+        uri: uri,
+        statusController: controller,
+      );
+
+      for (final status in [
+        '"NaN"',
+        '"Infinity"',
+        '"1e3"',
+        '"200.0"',
+        '"0x1F"',
+        '422.0',
+        'true',
+        '{"a":1}',
+        '[]',
+        'null',
+      ]) {
+        test('rejects $status without exposing or emitting it', () async {
+          expect(
+            () => call(status),
+            throwsA(
+              isA<FormatException>()
+                  .having((e) => e.source, 'source', isNull)
+                  .having(
+                    (e) => e.toString(),
+                    'exception text',
+                    'FormatException: '
+                        'The response body status is not an integer',
+                  ),
+            ),
+          );
+          await controller.close();
+          expect(await emittedStatuses, isEmpty);
+        });
+      }
+
+      for (final status in ['"422"', '" 422 "', '"+422"', '422']) {
+        test('maps $status to unprocessable-entity and emits 422', () async {
+          expect(
+            () => call(status),
+            throwsA(
+              isA<ServiceException>().having(
+                (e) => e.code,
+                'code',
+                'unprocessable-entity',
+              ),
+            ),
+          );
+          await controller.close();
+          expect(await emittedStatuses, [422]);
+        });
+      }
+
+      for (final status in ['"200"', '"+200"', '" 200 "', '200.0']) {
+        test('returns the result for $status and emits HTTP 200', () async {
+          expect(call(status), 'success');
+          await controller.close();
+          expect(await emittedStatuses, [200]);
+        });
+      }
+
+      test('accepts a negative decimal body status', () async {
+        expect(
+          () => call('"-1"'),
+          throwsA(isA<ServiceException>().having((e) => e.code, 'code', '-1')),
+        );
+        await controller.close();
+        expect(await emittedStatuses, [-1]);
+      });
+    });
+
     group('getResponse with an empty body', () {
       final uri = Uri.parse('https://example.com/api');
       late StreamController<num> statusController;
@@ -379,7 +464,7 @@ void main() {
         ('a truncated JSON body', '{"token":"secret-marker"', 200),
         // A contract violation stays loud, not a success.
         (
-          'a body status that is not a number',
+          'a body status that is not an integer',
           '{"status":"secret-marker","result":{"data":1}}',
           200,
         ),
