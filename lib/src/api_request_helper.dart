@@ -42,8 +42,9 @@ class ApiRequestHelper {
   /// default.
   static const _maxRedirects = 5;
 
-  /// Sends a GET to [uri] and follows redirects one hop at a time, so that
-  /// every hop gets [headers] only if [_mayReceiveHeaders] allows its host.
+  /// On native builds, sends a GET to [uri] and follows redirects one hop at
+  /// a time, so that every hop gets [headers] only if [_mayReceiveHeaders]
+  /// allows its host.
   /// Automatic redirects would carry the default headers to any host the
   /// response points at.
   ///
@@ -54,18 +55,25 @@ class ApiRequestHelper {
   /// redirect without a usable `location`, and when a redirect would leave
   /// `https` for another scheme.
   ///
-  /// On the web the browser must follow redirects itself (a request that
-  /// refuses them fails on the first one), and it keeps custom headers off
-  /// other origins unless they allow them, so the request goes out once.
+  /// On the web, a GET with the default headers throws an
+  /// [http.ClientException] on any redirect. A GET without the default
+  /// headers follows redirects as the browser does.
   Future<http.Response> _getFollowingRedirects(
     Uri uri,
     Map<String, String> headers,
   ) async {
     if (kIsWeb) {
-      return await http.get(
-        uri,
-        headers: _mayReceiveHeaders(uri) ? headers : null,
-      );
+      if (!_mayReceiveHeaders(uri)) return await http.get(uri);
+
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers.addAll(headers);
+      final client = http.Client();
+      try {
+        return await http.Response.fromStream(await client.send(request));
+      } finally {
+        client.close();
+      }
     }
     var target = uri;
     var hopHeaders = headers;
@@ -160,6 +168,10 @@ class ApiRequestHelper {
   /// Calls GET api which will emit [Future] [Map<String, dynamic>]
   ///
   /// Throws a [ServiceException] if response status code is not 200
+  ///
+  /// On the web, a GET with the default headers throws an
+  /// [http.ClientException] on any redirect. A GET without the default
+  /// headers follows redirects as the browser does.
   Future<dynamic> get({
     required Uri uri,
     String? userToken,

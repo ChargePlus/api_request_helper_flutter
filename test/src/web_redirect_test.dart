@@ -1,0 +1,55 @@
+// Start with dart run test/fixtures/web_redirect_server.dart before Chrome tests.
+@TestOn('browser')
+library;
+
+import 'package:api_request_helper_flutter/api_request_helper_flutter.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:package_info_plus/package_info_plus.dart';
+
+void main() {
+  const port = int.fromEnvironment(
+    'WEB_REDIRECT_TEST_PORT',
+    defaultValue: 8765,
+  );
+  final source = Uri.parse('http://127.0.0.1:$port');
+  late ApiRequestHelper helper;
+
+  setUp(() {
+    PackageInfo.setMockInitialValues(
+      appName: 'app',
+      packageName: 'test.app',
+      version: '1.0.0',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    helper = ApiRequestHelper();
+  });
+
+  tearDown(() {
+    helper.dispose();
+  });
+
+  test('GET with default headers refuses a cross-origin redirect', () async {
+    final counter = source.resolve('/target-requests');
+    final before = (await http.get(counter)).body;
+
+    http.ClientException? failure;
+    try {
+      await helper.get(uri: source.resolve('/redirect'), isResult: false);
+    } on http.ClientException catch (exception) {
+      failure = exception;
+    }
+
+    expect(
+      (await http.get(counter)).body,
+      before,
+      reason: 'Redirect target was contacted',
+    );
+    expect(failure, isA<http.ClientException>());
+  });
+
+  test('GET with default headers returns a direct 200 response', () async {
+    expect(await helper.get(uri: source, isResult: false), {'platform': 'web'});
+  });
+}
