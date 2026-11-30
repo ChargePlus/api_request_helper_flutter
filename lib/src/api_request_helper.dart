@@ -53,20 +53,10 @@ class ApiRequestHelper {
   /// Throws an [http.ClientException] after [_maxRedirects] redirects, for a
   /// redirect without a usable `location`, and when a redirect would leave
   /// `https` for another scheme.
-  ///
-  /// On the web the browser must follow redirects itself (a request that
-  /// refuses them fails on the first one), and it keeps custom headers off
-  /// other origins unless they allow them, so the request goes out once.
   Future<http.Response> _getFollowingRedirects(
     Uri uri,
     Map<String, String> headers,
   ) async {
-    if (kIsWeb) {
-      return await http.get(
-        uri,
-        headers: _mayReceiveHeaders(uri) ? headers : null,
-      );
-    }
     var target = uri;
     var hopHeaders = headers;
     for (var hop = 0; ; hop++) {
@@ -111,6 +101,20 @@ class ApiRequestHelper {
 
   static bool _isRedirect(int statusCode) =>
       const {301, 302, 303, 307, 308}.contains(statusCode);
+
+  Future<http.Response> _getOnWeb(Uri uri, Map<String, String> headers) async {
+    if (!_mayReceiveHeaders(uri)) return await http.get(uri);
+
+    final request = http.Request('GET', uri)
+      ..followRedirects = false
+      ..headers.addAll(headers);
+    final client = http.Client();
+    try {
+      return await http.Response.fromStream(await client.send(request));
+    } finally {
+      client.close();
+    }
+  }
 
   /// Convenient getter for status code
   Stream<num> get statusCode async* {
@@ -160,6 +164,17 @@ class ApiRequestHelper {
   /// Calls GET api which will emit [Future] [Map<String, dynamic>]
   ///
   /// Throws a [ServiceException] if response status code is not 200
+  ///
+  /// On native builds, follows up to five redirects and sends the default
+  /// headers only to the hops allowed to receive them.
+  ///
+  /// On the web, throws an [http.ClientException] on any redirect the
+  /// browser would follow (a 3xx with a `Location`) when the request carries
+  /// the default headers: always in debug and profile builds, and in release
+  /// builds only to a Charge+ host. Its message is the browser's generic
+  /// fetch failure, the same as for a network error. A release-build GET to
+  /// another host goes without them and follows redirects as the browser
+  /// does. The [http.ClientException] is not retried.
   Future<dynamic> get({
     required Uri uri,
     String? userToken,
@@ -176,9 +191,10 @@ class ApiRequestHelper {
     );
 
     final retryOptions = RetryOptions(maxAttempts: maxAttempts);
+    final send = kIsWeb ? _getOnWeb : _getFollowingRedirects;
 
     final response = await retryOptions.retry(
-      () => _getFollowingRedirects(uri, headers).timeout(timeout),
+      () => send(uri, headers).timeout(timeout),
       retryIf: (exception) =>
           exception is SocketException || exception is TimeoutException,
     );

@@ -163,10 +163,34 @@ class RequestFunctions {
     );
   }
 
-  /// Handles the HTTP response and emits the status code to the status
-  /// controller
+  static const _successStatusCodes = <num>{200, 203, 204, 214};
+
+  /// The largest integer JavaScript represents exactly (2^53 - 1).
+  static const _maxSafeInteger = 9007199254740991;
+
+  /// Handles the HTTP response and emits the effective status code.
   ///
-  /// Throws a [ServiceException] if the status code is not 200
+  /// For an empty or whitespace-only body, emits the HTTP status code.
+  /// Statuses 200, 203, 204 and 214 return null when [isResult] is true
+  /// (the default), or an empty map otherwise. Other statuses throw a
+  /// [ServiceException] based on the HTTP status alone.
+  ///
+  /// A non-empty body must be a JSON object. For HTTP 200, a present body
+  /// status that differs from numeric 200 must be an integer or a string
+  /// that parses as a base-10 integer after trimming, no larger in
+  /// magnitude than 2^53 - 1. Invalid bodies or
+  /// statuses throw a [FormatException]. Numeric 200, including 200.0,
+  /// keeps the HTTP status. In a JavaScript web build (dart2js or DDC, not
+  /// wasm) a JSON number with no fractional part (such as 422.0) is an
+  /// integer, so it is accepted there. An
+  /// effective status of 200, 203, 204 or 214 returns `result` when
+  /// [isResult] is true, or the full map otherwise. Other effective statuses
+  /// throw a [ServiceException].
+  ///
+  /// For an error response, the first non-blank string in `message` and then
+  /// `msg` supplies the error text. If neither field qualifies, the error text
+  /// is null. It supplies [ApiServiceException.serverMessage] for statuses 400
+  /// and 422 and [ServiceException.message] for unmapped statuses.
   ///
   /// Parameters:
   /// - [responseBody] The body of the HTTP response
@@ -182,6 +206,17 @@ class RequestFunctions {
     Map<String, dynamic> data = const {},
     bool isResult = true,
   }) {
+    if (responseBody.trim().isEmpty) {
+      statusController.add(statusCode);
+      if (_successStatusCodes.contains(statusCode)) {
+        return isResult ? null : <String, dynamic>{};
+      }
+      throw getException(
+        statusCode: statusCode,
+        stackTrace: StackTrace.current,
+      );
+    }
+
     /// Decode the response body to a map
     ///
     /// A body that is valid JSON but not an object (a bare array, a string, a
@@ -210,21 +245,21 @@ class RequestFunctions {
     /// If the status code is 200 but the 'status' field in the response body
     /// is not 200, use the body's status as the effective status code
     var effectiveStatusCode = statusCode;
+    final bodyStatus = mappedResponse['status'];
     if (statusCode == 200 &&
         mappedResponse.containsKey('status') &&
-        mappedResponse['status'] != 200) {
-      final status = mappedResponse['status'];
-      final bodyStatus = switch (status) {
-        num() => status,
-        String() => num.tryParse(status),
-        _ => null,
-      };
-      if (bodyStatus == null) {
-        // No value: a status that is not a number is not trusted to be safe
-        // to print.
-        throw const FormatException('The response body status is not a number');
+        bodyStatus != 200) {
+      final parsedStatus = bodyStatus is String
+          ? int.tryParse(bodyStatus.trim(), radix: 10)
+          : bodyStatus;
+      // In a JavaScript web build a whole double, Infinity included, is an
+      // `int`; the bound keeps the check the same on every platform.
+      if (parsedStatus is! int || parsedStatus.abs() > _maxSafeInteger) {
+        throw const FormatException(
+          'The response body status is not an integer',
+        );
       }
-      effectiveStatusCode = bodyStatus;
+      effectiveStatusCode = parsedStatus;
     }
 
     /// Emit the status code to the status controller
@@ -238,50 +273,31 @@ class RequestFunctions {
       data: data,
     );
 
-    /// Switch on the status code and return the appropriate response
-    switch (effectiveStatusCode) {
-      case 200:
-      case 203:
-      case 204:
-      case 214:
-        if (isResult) {
-          return mappedResponse['result'];
-        } else {
-          return mappedResponse;
-        }
-      default:
-
-        /// Throw a ServiceException based on the status code
-        /// and the 'message' field in the response body
-        /// and the 'displayMessageKey' field in the response body (if any)
-        ///
-        /// An error body does not always follow the envelope: a proxy, a WAF or
-        /// a rejected request can answer without a `result` map, or with a
-        /// `message` that is not a string. Reading those with a cast threw a
-        /// [TypeError] while building the exception, so no [ServiceException]
-        /// was ever raised and the caller was left waiting.
-        final result = mappedResponse['result'];
-        final key = result is Map<String, dynamic>
-            ? result['display_message_key']
-            : null;
-        final displayMessageKey = key is String ? key : null;
-
-        final message = mappedResponse['message'] ?? mappedResponse['msg'];
-        final errorMessage = message is String ? message : null;
-
-        final exception = getException(
-          statusCode: effectiveStatusCode,
-          errorMessage: errorMessage,
-          displayMessageKey: displayMessageKey,
-          stackTrace: StackTrace.current,
-        );
-        throw exception;
+    if (_successStatusCodes.contains(effectiveStatusCode)) {
+      return isResult ? mappedResponse['result'] : mappedResponse;
     }
+
+    final result = mappedResponse['result'];
+    final key = result is Map<String, dynamic>
+        ? result['display_message_key']
+        : null;
+    final displayMessageKey = key is String ? key : null;
+
+    final errorMessage =
+        _nonBlankString(mappedResponse['message']) ??
+        _nonBlankString(mappedResponse['msg']);
+
+    final exception = getException(
+      statusCode: effectiveStatusCode,
+      errorMessage: errorMessage,
+      displayMessageKey: displayMessageKey,
+      stackTrace: StackTrace.current,
+    );
+    throw exception;
   }
 
-  /// [text] when it holds something besides whitespace, otherwise null.
-  static String? _usable(String? text) =>
-      text == null || text.trim().isEmpty ? null : text;
+  static String? _nonBlankString(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value : null;
 
   /// Returns a [ServiceException] based on the status code and error message
   ///
@@ -289,7 +305,8 @@ class RequestFunctions {
   /// - [statusCode] The status code
   /// - [errorMessage] The error message. For 400 and 422 it is exposed as
   /// [ApiServiceException.serverMessage] and never replaces the fixed
-  /// `message`; a blank value is treated as absent.
+  /// `message`; a blank value is treated as absent. Unmapped statuses use it
+  /// directly as [ServiceException.message], including null.
   static ServiceException getException({
     required num statusCode,
     String? errorMessage,
@@ -307,7 +324,7 @@ class RequestFunctions {
         );
       case 400:
         return ApiServiceException(
-          serverMessage: _usable(errorMessage),
+          serverMessage: _nonBlankString(errorMessage),
           code: 'bad-request',
           message: 'The server could not process the request',
           displayMessageKey: displayMessageKey,
@@ -357,7 +374,7 @@ class RequestFunctions {
         );
       case 422:
         return ApiServiceException(
-          serverMessage: _usable(errorMessage),
+          serverMessage: _nonBlankString(errorMessage),
           code: 'unprocessable-entity',
           message: 'Could not process due to possible semantic errors',
           displayMessageKey: displayMessageKey,

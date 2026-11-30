@@ -52,6 +52,21 @@ void main() {
           expect(e.message, message);
         });
 
+        for (final (body, expected) in [
+          ('{"message":"","msg":"x"}', 'x'),
+          ('{"message":"   ","msg":"x"}', 'x'),
+          ('{"message":{"a":1},"msg":"x"}', 'x'),
+          ('{"message":"m","msg":"x"}', 'm'),
+          ('{"message":"","msg":"  "}', null),
+        ]) {
+          test('$body yields serverMessage $expected', () {
+            final e = thrown(body, status);
+            expect(e.serverMessage, expected);
+            expect(e.code, code);
+            expect(e.message, message);
+          });
+        }
+
         for (final body in [
           '{"status":$status}',
           '{"message":""}',
@@ -132,6 +147,30 @@ void main() {
         );
       }
     });
+
+    for (final (body, expected) in [
+      ('{"message":"","msg":"x"}', 'x'),
+      ('{"message":"","msg":"  "}', null),
+    ]) {
+      test('418 $body yields ServiceException.message $expected', () {
+        final controller = StreamController<num>.broadcast();
+        addTearDown(controller.close);
+
+        expect(
+          () => RequestFunctions.getResponse(
+            responseBody: body,
+            statusCode: 418,
+            uri: uri,
+            statusController: controller,
+          ),
+          throwsA(
+            isA<ServiceException>()
+                .having((e) => e.code, 'code', '418')
+                .having((e) => e.message, 'message', expected),
+          ),
+        );
+      });
+    }
 
     test('serverMessage takes part in equality, null stays equal', () {
       const a = ApiServiceException(code: 'c', serverMessage: 'x');
