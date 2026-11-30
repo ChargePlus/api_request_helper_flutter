@@ -30,6 +30,7 @@ class RequestFunctions {
 
   /// Placeholder substituted for any sensitive value before logging.
   static const String _redacted = '***';
+  static const int _maxRedactionDepth = 64;
 
   /// Whether [key] names a value that must be redacted before logging.
   static bool _isSensitiveKey(String key) {
@@ -46,35 +47,44 @@ class RequestFunctions {
   /// masked, so credentials, card data and auth tokens are never rendered in
   /// log output.
   ///
-  /// Nested maps and lists are traversed, so sensitive values are redacted at
-  /// any depth. This is applied to both request bodies and decoded response
-  /// payloads, and is backed by the [kDebugMode] guard in
-  /// `_logResponseDetails` so unredacted data never reaches a release build
-  /// regardless. The original [data] (and any nested collections) is left
-  /// untouched.
+  /// The root map is at depth zero. Maps and lists through depth 64 are
+  /// copied, and deeper collections are replaced with `'<nested too deep>'`.
+  /// Sensitive keys in every visited map are masked. This applies to request
+  /// bodies and decoded response payloads in debug logs. The original [data]
+  /// and its nested collections are left untouched.
   @visibleForTesting
   static Map<String, dynamic> redactSensitive(Map<String, dynamic> data) {
+    return _redactMap(data, 0);
+  }
+
+  static Map<String, dynamic> _redactMap(Map<String, dynamic> data, int depth) {
     return data.map(
-      (key, value) =>
-          MapEntry(key, _isSensitiveKey(key) ? _redacted : _redactValue(value)),
+      (key, value) => MapEntry(
+        key,
+        _isSensitiveKey(key) ? _redacted : _redactValue(value, depth + 1),
+      ),
     );
   }
 
-  /// Recursively redacts sensitive keys inside [value] when it is a map or a
-  /// list, leaving scalar values untouched.
-  static dynamic _redactValue(dynamic value) {
+  static dynamic _redactValue(dynamic value, int depth) {
+    if (depth > _maxRedactionDepth && (value is Map || value is List)) {
+      return '<nested too deep>';
+    }
     if (value is Map<String, dynamic>) {
-      return redactSensitive(value);
+      return _redactMap(value, depth);
     }
     if (value is Map) {
-      return redactSensitive(
+      return _redactMap(
         value.map<String, dynamic>(
           (dynamic key, dynamic v) => MapEntry(key.toString(), v),
         ),
+        depth,
       );
     }
     if (value is List) {
-      return value.map<dynamic>(_redactValue).toList();
+      return value
+          .map<dynamic>((item) => _redactValue(item, depth + 1))
+          .toList();
     }
     return value;
   }
@@ -146,9 +156,10 @@ class RequestFunctions {
     };
 
     log('$emoji $statusCode $emoji -- $uri, data: ${redactSensitive(data)}');
+    final redactedResponse = redactSensitive(mappedResponse);
     log(
-      '$emoji body $emoji -- json: ${redactSensitive(mappedResponse)}, '
-      'statusCode: ${mappedResponse['status']}',
+      '$emoji body $emoji -- json: $redactedResponse, '
+      'statusCode: ${redactedResponse['status']}',
     );
   }
 

@@ -126,6 +126,31 @@ void main() {
 
         expect(original['card'], {'number': '4111111111111111'});
       });
+
+      test('redacts the last visited map and replaces deeper collections', () {
+        final original = <String, dynamic>{
+          'password': 'test-at-cap-marker',
+          'phoneNumber': 'test-phone-marker',
+          'child': [
+            {'password': 'test-below-cap-marker'},
+          ],
+        };
+        var root = original;
+        for (var depth = 0; depth < 64; depth++) {
+          root = <String, dynamic>{'child': root};
+        }
+
+        final output = RequestFunctions.redactSensitive(root);
+        var lastMap = output;
+        for (var depth = 0; depth < 64; depth++) {
+          lastMap = lastMap['child'] as Map<String, dynamic>;
+        }
+
+        expect(lastMap['child'], '<nested too deep>');
+        expect(lastMap['password'], '***');
+        expect(lastMap['phoneNumber'], 'test-phone-marker');
+        expect(output.toString(), isNot(contains('test-below-cap-marker')));
+      });
     });
 
     group('getResponse', () {
