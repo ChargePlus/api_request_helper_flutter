@@ -6,12 +6,17 @@ import 'package:api_request_helper_flutter/api_request_helper_flutter.dart';
 import 'package:exceptions_flutter/exceptions_flutter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Seeded random bodies and status codes for [RequestFunctions.getResponse].
+/// Seeded random bodies and status codes for [RequestFunctions.getResponse],
+/// plus bodies nested past the redaction depth cap, and seeded nested maps for
+/// [RequestFunctions.redactSensitive].
 ///
 /// Invariants, per `.claude/extensions/review/gates.md` (Fuzz):
-/// - it returns, or throws a [ServiceException] or a [FormatException];
-///   never an `Error`, which escapes every `on Exception` arm in the apps;
-/// - a thrown [FormatException] carries no part of the body.
+/// - `getResponse` returns, or throws a [ServiceException] or a
+///   [FormatException]; never an `Error`, which escapes every `on Exception`
+///   arm in the apps;
+/// - a thrown [FormatException] carries no part of the body;
+/// - `redactSensitive` leaves no sensitive value at any depth, keeps
+///   `phoneNumber`, and never changes its input.
 ///
 /// Every body hides a few `marker-<n>` strings, so a leak of any part of it
 /// shows up in the exception's text. A failure prints the seed, the case
@@ -31,16 +36,15 @@ void main() {
     test('getResponse handles a 20,000-deep $shape body', () {
       final controller = StreamController<num>.broadcast();
       addTearDown(controller.close);
-      try {
-        RequestFunctions.getResponse(
+      expect(
+        () => RequestFunctions.getResponse(
           responseBody: _deepBody(20000, maps: maps),
           statusCode: 200,
           uri: uri,
           statusController: controller,
-        );
-      } on ServiceException {
-        return;
-      }
+        ),
+        returnsNormally,
+      );
     });
   }
 
