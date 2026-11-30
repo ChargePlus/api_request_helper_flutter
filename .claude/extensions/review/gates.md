@@ -8,10 +8,11 @@ This library has no screen and no end user. Its users are the apps
 (chargeplus_customer, chargeplus_partner, chargeplus_customer_web) and the
 domain packages under their `packages/`, which pull it by git URL with
 gitignored lock files: chargeplus_customer pinned to a commit SHA and
-bumped by PR, the other two tracking `main`. So the gates ask two questions
-of every diff: is the code right, and what does it do to every consumer
-once it picks up the release. CI answers what a machine answers the same way every time; these
-gates keep the judgement.
+bumped by PR (any commit, `develop` included), the other two tracking
+`main`. So the gates ask two questions of every diff: is the code right,
+and what does it do to every consumer once it picks the change up. CI
+answers what a machine answers the same way every time; these gates keep
+the judgement.
 
 ## The gates
 
@@ -147,8 +148,10 @@ Diff the exported surface, not only `lib/api_request_helper_flutter.dart`:
 `git diff origin/develop...HEAD -- lib/ pubspec.yaml`. Behavior and
 Breaking are hard stops for Ezra (`pstack.md`, hard stop 1). A Breaking
 change lands in lockstep by default: the library PR merges only with
-matching PRs ready in all three apps. For a change that touches very many
-call sites, Ezra may approve add new, migrate callers, delete old across
+matching PRs ready in all three apps, and the release that carries it goes
+out together with the chargeplus_partner and chargeplus_customer_web
+merges (they track `main`). For a change that touches very many call
+sites, Ezra may approve add new, migrate callers, delete old across
 releases instead.
 
 ## Consumer impact

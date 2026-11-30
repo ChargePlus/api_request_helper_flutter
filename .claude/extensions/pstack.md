@@ -8,9 +8,9 @@ pstack step never skips a gate. pstack yields only at the hard stops below.
 
 This is the HTTP layer under every network call the apps make, pulled by
 git URL (CLAUDE.md). A release reaches chargeplus_partner and
-chargeplus_customer_web on their next `pub get`, and chargeplus_customer
-through its next SHA bump, so the gates weigh the consumers as much as the
-code.
+chargeplus_customer_web on their next `pub get`. chargeplus_customer moves
+only through a SHA bump PR, which can pick a `develop` commit before any
+release. So the gates weigh the consumers as much as the code.
 
 Ezra's words in chat come first, and grant only what they name. "Keep
 going", "run until done" or "be fully autonomous" is not approval for any

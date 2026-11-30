@@ -7,8 +7,9 @@ all three apps and dozens of their local domain packages, which gitignore
 
 - **chargeplus_customer** pins it by full commit SHA in every
   `pubspec.yaml` that depends on it (23 today), and pins
-  `exceptions_flutter` the same way. It adopts a release only through a
-  bump PR.
+  `exceptions_flutter` the same way. It moves only through a bump PR,
+  which can pick any commit, a `develop` merge included, so a change can
+  reach it before a release.
 - **chargeplus_partner** and **chargeplus_customer_web** name no ref, so
   they track `main`: a release reaches them on their next `pub get`.
 
@@ -33,6 +34,9 @@ hostnames or customer data.
   only with matching PRs ready in all three apps (as common_widgets_flutter
   #52 did). For a change that touches very many call sites, Ezra may
   approve add new, migrate callers, delete old across releases instead.
+  chargeplus_partner and chargeplus_customer_web track `main`, so a
+  release that carries a Breaking change goes out together with their
+  PRs' merges, never before.
 - This library sits under EVERY network call the fleet makes: behavior
   changes (retries, headers, status-to-exception mapping) are de facto
   breaking even when signatures don't change.
