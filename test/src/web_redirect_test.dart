@@ -1,4 +1,3 @@
-// Start with dart run test/fixtures/web_redirect_server.dart before Chrome tests.
 @TestOn('browser')
 library;
 
@@ -14,6 +13,14 @@ void main() {
   );
   final source = Uri.parse('http://127.0.0.1:$port');
   late ApiRequestHelper helper;
+
+  setUpAll(() async {
+    try {
+      await http.get(source);
+    } on http.ClientException {
+      fail('Start dart run test/fixtures/web_redirect_server.dart first');
+    }
+  });
 
   setUp(() {
     PackageInfo.setMockInitialValues(
