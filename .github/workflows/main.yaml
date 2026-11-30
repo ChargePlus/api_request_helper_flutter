@@ -74,3 +74,4 @@ jobs:
             sleep 1
           done
           flutter test --platform chrome --test-randomize-ordering-seed random
+          flutter test --platform chrome --dart-define=dart.vm.product=true test/src/web_redirect_test.dart
