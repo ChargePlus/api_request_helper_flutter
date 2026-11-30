@@ -7,8 +7,9 @@ import 'package:exceptions_flutter/exceptions_flutter.dart';
 /// every app already shows, and exposes the server's own text, for example a
 /// validation message, in [serverMessage].
 ///
-/// [serverMessage] is only set when the response body has a non-blank string
-/// `message` (or `msg`). A missing, blank, map or list value leaves it null.
+/// [serverMessage] is the first non-blank string in the body's `message`,
+/// then its `msg`. A missing, blank, map or list `message` falls back to
+/// `msg`. When neither field is a non-blank string, it is null.
 /// {@endtemplate}
 class ApiServiceException extends ServiceException {
   /// {@macro api_service_exception}
