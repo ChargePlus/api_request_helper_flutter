@@ -166,10 +166,10 @@ class RequestFunctions {
   /// that parses as a base-10 integer after trimming. Invalid bodies or
   /// statuses throw a [FormatException]. Numeric 200, including 200.0,
   /// keeps the HTTP status. On the web a JSON number with no fractional
-  /// part (such as 422.0) is an integer, so it is accepted there. The same
-  /// success statuses return the result or
-  /// the full map according to [isResult]. Other effective statuses throw
-  /// a [ServiceException].
+  /// part (such as 422.0) is an integer, so it is accepted there. An
+  /// effective status of 200, 203, 204 or 214 returns `result` when
+  /// [isResult] is true, or the full map otherwise. Other effective statuses
+  /// throw a [ServiceException].
   ///
   /// For an error response, the first non-blank string in `message` and then
   /// `msg` supplies the error text. If neither field qualifies, the error text
@@ -259,15 +259,6 @@ class RequestFunctions {
       return isResult ? mappedResponse['result'] : mappedResponse;
     }
 
-    /// Throw a ServiceException based on the status code
-    /// and the error text in the response body
-    /// and the 'displayMessageKey' field in the response body (if any)
-    ///
-    /// An error body does not always follow the envelope: a proxy, a WAF or
-    /// a rejected request can answer without a `result` map, or with a
-    /// `message` that is not a string. Reading those with a cast threw a
-    /// [TypeError] while building the exception, so no [ServiceException]
-    /// was ever raised and the caller was left waiting.
     final result = mappedResponse['result'];
     final key = result is Map<String, dynamic>
         ? result['display_message_key']
@@ -275,7 +266,8 @@ class RequestFunctions {
     final displayMessageKey = key is String ? key : null;
 
     final errorMessage =
-        _usable(mappedResponse['message']) ?? _usable(mappedResponse['msg']);
+        _nonBlankString(mappedResponse['message']) ??
+        _nonBlankString(mappedResponse['msg']);
 
     final exception = getException(
       statusCode: effectiveStatusCode,
@@ -286,8 +278,7 @@ class RequestFunctions {
     throw exception;
   }
 
-  /// [value] when it is a non-blank string, otherwise null.
-  static String? _usable(Object? value) =>
+  static String? _nonBlankString(Object? value) =>
       value is String && value.trim().isNotEmpty ? value : null;
 
   /// Returns a [ServiceException] based on the status code and error message
@@ -315,7 +306,7 @@ class RequestFunctions {
         );
       case 400:
         return ApiServiceException(
-          serverMessage: _usable(errorMessage),
+          serverMessage: _nonBlankString(errorMessage),
           code: 'bad-request',
           message: 'The server could not process the request',
           displayMessageKey: displayMessageKey,
@@ -365,7 +356,7 @@ class RequestFunctions {
         );
       case 422:
         return ApiServiceException(
-          serverMessage: _usable(errorMessage),
+          serverMessage: _nonBlankString(errorMessage),
           code: 'unprocessable-entity',
           message: 'Could not process due to possible semantic errors',
           displayMessageKey: displayMessageKey,
