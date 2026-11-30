@@ -31,51 +31,66 @@ void main() {
   final uri = Uri.parse('https://example.com/api');
   final marker = RegExp('marker-[0-9]+');
 
+  // The web JSON decoder overflows on a deep list before getResponse runs.
+  const webDecoderOverflows = 'vm';
+
   for (final maps in [true, false]) {
     final shape = maps ? 'map' : 'list';
-    test('getResponse handles a 200,000-deep $shape body', () {
+    test(
+      'getResponse handles a 200,000-deep $shape body',
+      testOn: maps ? null : webDecoderOverflows,
+      () {
+        final controller = StreamController<num>.broadcast();
+        addTearDown(controller.close);
+        expect(
+          () => RequestFunctions.getResponse(
+            responseBody: _deepBody(200000, maps: maps),
+            statusCode: 200,
+            uri: uri,
+            statusController: controller,
+          ),
+          returnsNormally,
+        );
+      },
+    );
+  }
+
+  test(
+    'getResponse handles a 200,000-deep status in a 203 response',
+    testOn: webDecoderOverflows,
+    () {
       final controller = StreamController<num>.broadcast();
       addTearDown(controller.close);
+
+      final result = RequestFunctions.getResponse(
+        responseBody: _deepBody(200000, maps: false, field: 'status'),
+        statusCode: 203,
+        uri: uri,
+        statusController: controller,
+      );
+
+      expect(result, isNull);
+    },
+  );
+
+  test(
+    'getResponse rejects a 200,000-deep status in a 200 response',
+    testOn: webDecoderOverflows,
+    () {
+      final controller = StreamController<num>.broadcast();
+      addTearDown(controller.close);
+
       expect(
         () => RequestFunctions.getResponse(
-          responseBody: _deepBody(200000, maps: maps),
+          responseBody: _deepBody(200000, maps: false, field: 'status'),
           statusCode: 200,
           uri: uri,
           statusController: controller,
         ),
-        returnsNormally,
+        throwsFormatException,
       );
-    });
-  }
-
-  test('getResponse handles a 200,000-deep status in a 203 response', () {
-    final controller = StreamController<num>.broadcast();
-    addTearDown(controller.close);
-
-    final result = RequestFunctions.getResponse(
-      responseBody: _deepBody(200000, maps: false, field: 'status'),
-      statusCode: 203,
-      uri: uri,
-      statusController: controller,
-    );
-
-    expect(result, isNull);
-  });
-
-  test('getResponse rejects a 200,000-deep status in a 200 response', () {
-    final controller = StreamController<num>.broadcast();
-    addTearDown(controller.close);
-
-    expect(
-      () => RequestFunctions.getResponse(
-        responseBody: _deepBody(200000, maps: false, field: 'status'),
-        statusCode: 200,
-        uri: uri,
-        statusController: controller,
-      ),
-      throwsFormatException,
-    );
-  });
+    },
+  );
 
   for (final seed in seeds) {
     test('getResponse keeps its invariants (seed $seed)', () {
