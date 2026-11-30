@@ -126,6 +126,31 @@ void main() {
 
         expect(original['card'], {'number': '4111111111111111'});
       });
+
+      test('redacts the last visited map and replaces deeper collections', () {
+        final original = <String, dynamic>{
+          'password': 'test-at-cap-marker',
+          'phoneNumber': 'test-phone-marker',
+          'child': [
+            {'password': 'test-below-cap-marker'},
+          ],
+        };
+        var root = original;
+        for (var depth = 0; depth < 64; depth++) {
+          root = <String, dynamic>{'child': root};
+        }
+
+        final output = RequestFunctions.redactSensitive(root);
+        var lastMap = output;
+        for (var depth = 0; depth < 64; depth++) {
+          lastMap = lastMap['child'] as Map<String, dynamic>;
+        }
+
+        expect(lastMap['child'], '<nested too deep>');
+        expect(lastMap['password'], '***');
+        expect(lastMap['phoneNumber'], 'test-phone-marker');
+        expect(output.toString(), isNot(contains('test-below-cap-marker')));
+      });
     });
 
     group('getResponse', () {
@@ -227,6 +252,155 @@ void main() {
       });
     });
 
+    group('getResponse with an HTTP 200 body status', () {
+      final uri = Uri.parse('https://example.com/api');
+      late StreamController<num> controller;
+      late Future<List<num>> emittedStatuses;
+
+      setUp(() {
+        controller = StreamController<num>();
+        emittedStatuses = controller.stream.toList();
+      });
+
+      tearDown(() => controller.close());
+
+      dynamic call(String status) => RequestFunctions.getResponse(
+        responseBody: '{"status":$status,"result":"success"}',
+        statusCode: 200,
+        uri: uri,
+        statusController: controller,
+      );
+
+      for (final status in [
+        '"NaN"',
+        '"Infinity"',
+        '"1e3"',
+        '"200.0"',
+        '"0x1F"',
+        '422.0',
+        'true',
+        '{"a":1}',
+        '[]',
+        'null',
+        '1e400',
+        '"9007199254740992"',
+        '"99999999999999999999999999"',
+      ]) {
+        test('rejects $status without exposing or emitting it', () async {
+          expect(
+            () => call(status),
+            throwsA(
+              isA<FormatException>()
+                  .having((e) => e.source, 'source', isNull)
+                  .having(
+                    (e) => e.toString(),
+                    'exception text',
+                    'FormatException: '
+                        'The response body status is not an integer',
+                  ),
+            ),
+          );
+          await controller.close();
+          expect(await emittedStatuses, isEmpty);
+          // In a JavaScript web build json.decode reads 422.0 as an int.
+        }, testOn: status == '422.0' ? 'vm' : null);
+      }
+
+      for (final status in ['"422"', '" 422 "', '"+422"', '422']) {
+        test('maps $status to unprocessable-entity and emits 422', () async {
+          expect(
+            () => call(status),
+            throwsA(
+              isA<ServiceException>().having(
+                (e) => e.code,
+                'code',
+                'unprocessable-entity',
+              ),
+            ),
+          );
+          await controller.close();
+          expect(await emittedStatuses, [422]);
+        });
+      }
+
+      for (final status in ['"200"', '"+200"', '" 200 "', '200.0']) {
+        test('returns the result for $status and emits HTTP 200', () async {
+          expect(call(status), 'success');
+          await controller.close();
+          expect(await emittedStatuses, [200]);
+        });
+      }
+
+      test('accepts a negative decimal body status', () async {
+        expect(
+          () => call('"-1"'),
+          throwsA(isA<ServiceException>().having((e) => e.code, 'code', '-1')),
+        );
+        await controller.close();
+        expect(await emittedStatuses, [-1]);
+      });
+    });
+
+    group('getResponse with an empty body', () {
+      final uri = Uri.parse('https://example.com/api');
+      late StreamController<num> statusController;
+
+      setUp(() => statusController = StreamController<num>());
+      tearDown(() => statusController.close());
+
+      for (final (status, body, description) in [
+        (200, '', 'empty'),
+        (204, '', 'empty'),
+        (200, ' \n\t', 'whitespace-only'),
+      ]) {
+        for (final isResult in [true, false]) {
+          test('$status $description body with isResult $isResult', () async {
+            final emittedStatus = statusController.stream.first;
+
+            expect(
+              RequestFunctions.getResponse(
+                responseBody: body,
+                statusCode: status,
+                uri: uri,
+                statusController: statusController,
+                isResult: isResult,
+              ),
+              isResult ? isNull : equals(<String, dynamic>{}),
+            );
+            expect(await emittedStatus, status);
+          });
+        }
+      }
+
+      test('500 throws a ServiceException and emits the status', () async {
+        final emittedStatus = statusController.stream.first;
+
+        expect(
+          () => RequestFunctions.getResponse(
+            responseBody: '',
+            statusCode: 500,
+            uri: uri,
+            statusController: statusController,
+          ),
+          throwsA(
+            isA<ServiceException>()
+                .having((e) => e.code, 'code', 'internal-server-error')
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Server has encountered issue',
+                )
+                .having(
+                  (e) => e.displayMessageKey,
+                  'displayMessageKey',
+                  isNull,
+                ),
+          ),
+        );
+        expect(await emittedStatus, 500);
+      });
+    });
+
     group('getResponse with a body that is not the envelope', () {
       final mockUri = Uri.parse('https://example.com/api');
       late StreamController<num> statusController;
@@ -312,13 +486,33 @@ void main() {
         );
       });
 
-      test('a body status that is not a number stays an error', () {
-        // Unchanged from before: a contract violation is loud, not a success.
-        expect(
-          () => call('{"status":"ok","result":{"data":1}}'),
-          throwsFormatException,
-        );
-      });
+      // A FormatException prints its message and its source; neither may
+      // carry any part of the body.
+      for (final (name, body, statusCode) in [
+        ('a body that is not JSON', '<html>secret-marker</html>', 502),
+        ('a truncated JSON body', '{"token":"secret-marker"', 200),
+        // A contract violation stays loud, not a success.
+        (
+          'a body status that is not an integer',
+          '{"status":"secret-marker","result":{"data":1}}',
+          200,
+        ),
+      ]) {
+        test('$name throws a FormatException without the body', () {
+          expect(
+            () => call(body, statusCode: statusCode),
+            throwsA(
+              isA<FormatException>()
+                  .having((e) => e.source, 'source', isNull)
+                  .having(
+                    (e) => e.toString(),
+                    'toString',
+                    isNot(contains('secret-marker')),
+                  ),
+            ),
+          );
+        });
+      }
 
       test('a string message reaches an unmapped code, and msg is the '
           'fallback', () {

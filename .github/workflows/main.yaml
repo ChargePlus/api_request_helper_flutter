@@ -16,16 +16,61 @@ on:
 
 jobs:
   semantic_pull_request:
-    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/semantic_pull_request.yml@v1
+    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/semantic_pull_request.yml@v2
 
   spell-check:
-    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/spell_check.yml@v1
+    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/spell_check.yml@v2
     with:
       includes: "**/*.md"
       modified_files_only: false
 
   build:
-    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/flutter_package.yml@v1
+    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/flutter_package.yml@v2
     with:
       flutter_channel: stable
+      flutter_version: "3.47.8"
       min_coverage: 30
+
+  # The release-build host gate on headers is only observable with the
+  # release define: the default suite runs in debug, where every header goes
+  # to every host and the "release builds" test group is skipped.
+  release-mode-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.47.8
+        run: |
+          git clone --depth 1 --branch 3.47.8 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Run the tests in release mode
+        run: |
+          flutter pub get
+          flutter test --dart-define=dart.vm.product=true --test-randomize-ordering-seed random
+
+  # The web redirect behavior only runs in a browser: the VM suite skips
+  # test/src/web_redirect_test.dart. It needs the loopback fixture running.
+  web-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.47.8
+        run: |
+          git clone --depth 1 --branch 3.47.8 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Run the tests in Chrome
+        run: |
+          flutter pub get
+          dart run test/fixtures/web_redirect_server.dart &
+          for _ in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8765/target-requests >/dev/null && break
+            sleep 1
+          done
+          flutter test --platform chrome --test-randomize-ordering-seed random

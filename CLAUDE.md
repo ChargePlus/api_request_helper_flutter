@@ -1,23 +1,42 @@
 # api_request_helper_flutter
 
-Private HTTP-layer library (`publish_to: none`) wrapping GET / POST /
-PUT / DELETE over `package:http` with retries. Consumed via UNPINNED git
-URL by all three apps and dozens of their local domain packages (26
-in the ChargePlus Customer app alone) — and consumers gitignore `pubspec.lock`, so
-whatever lands on `main` reaches the whole fleet on their next
-`pub get`. Depends on `exceptions_flutter` (also unpinned git) for
-`ServiceException`.
+Unpublished HTTP-layer library (`publish_to: none`) wrapping GET / POST /
+PUT / DELETE over `package:http` with retries. Consumed by git URL from
+all three apps and dozens of their local domain packages, which gitignore
+`pubspec.lock`:
 
-## Codex (optional builder)
+- **chargeplus_customer** pins it by full commit SHA in every
+  `pubspec.yaml` that depends on it (23 today), and pins
+  `exceptions_flutter` the same way. It moves only through a bump PR,
+  which can pick any commit, a `develop` merge included, so a change can
+  reach it before a release.
+- **chargeplus_partner** and **chargeplus_customer_web** name no ref, so
+  they track `main`: a release reaches them on their next `pub get`.
 
-Before implementation work, invoke the `codex` skill. Where Codex is
-available it takes most of the load; otherwise work in Claude as usual.
-`AGENTS.md` points Codex back at this file — keep repo guidance here.
+Depends on `exceptions_flutter` (git, no ref) for `ServiceException`.
+
+## Process: pstack
+
+pstack is the process here (`.claude/settings.json` enables the plugin at
+project scope). Start non-trivial work with `/pstack:poteto-mode` and read
+`.claude/extensions/pstack.md` first: it lists the hard stops and the
+add-on gates. The review gates are in `.claude/extensions/review/gates.md`;
+they stop at Ezra's review and never merge. Codex, where it is available,
+is a pstack subagent (`.claude/agents/codex.md`). `AGENTS.md` points Codex
+back at this file — keep repo guidance here.
+
+This repository is public on GitHub: never commit keys, tokens, internal
+hostnames or customer data.
 
 ## Blast-radius rules
 
-- Breaking public-API changes only when the same piece of work updates
-  every consumer in lockstep — call sites number in the dozens.
+- Breaking changes land in lockstep by default: the library PR merges
+  only with matching PRs ready in all three apps (as common_widgets_flutter
+  #52 did). For a change that touches very many call sites, Ezra may
+  approve add new, migrate callers, delete old across releases instead.
+  chargeplus_partner and chargeplus_customer_web track `main`, so a
+  release that carries a Breaking change goes out together with their
+  PRs' merges, never before.
 - This library sits under EVERY network call the fleet makes: behavior
   changes (retries, headers, status-to-exception mapping) are de facto
   breaking even when signatures don't change.
@@ -25,9 +44,9 @@ available it takes most of the load; otherwise work in Claude as usual.
 ## Logging and secrets (recent hardening — don't regress)
 
 - Request/response logging is gated behind `kDebugMode` and redacts
-  sensitive keys. The redaction contract is SHALLOW — a new nested
-  secret field needs its own handling; when touching logging, extend
-  the sensitive-key list and add a test proving the value is redacted.
+  sensitive keys at every depth (maps, lists of maps). When touching
+  logging, extend the sensitive-key list and add a test proving the value
+  is redacted.
 
 ## Verify (CI mirrors `./script.sh` option 3)
 
@@ -41,13 +60,6 @@ available it takes most of the load; otherwise work in Claude as usual.
 ## Releases and repo facts
 
 - Git Flow release: version bump on `release/X.Y.Z`, merge to
-  main + develop, bare-semver tag (currently 1.8.x). Cut it with the
-  `cut-release` skill.
+  main + develop, bare-semver tag (last 1.9.1, next 1.10.0). Cut it with
+  the `cut-release` skill.
 - Pubspec floor is `flutter >=3.38.1` — mind it when adding deps.
-- The MIT badge in the README is stale — no LICENSE file exists.
-
-## Pre-merge routine
-
-Before handing a PR over for review, run the `routine` skill (`/simplify`,
-`/code-review`, gates, consumer impact). It stops at the human review gate;
-never merge.

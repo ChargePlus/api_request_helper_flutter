@@ -26,6 +26,96 @@ class ApiRequestHelper {
   /// Charge+ host name
   final chargeplusDomain = 'chargeplus.co';
 
+  /// Whether [host] is the Charge+ domain or one of its subdomains, so it
+  /// may receive the API key, token and `Authorization` headers in release
+  /// builds.
+  @visibleForTesting
+  bool isChargeplusHost(String host) =>
+      host == chargeplusDomain || host.endsWith('.$chargeplusDomain');
+
+  /// Whether a request to [uri] may carry the default headers: always in
+  /// debug and profile builds, and only to a Charge+ host in release builds.
+  bool _mayReceiveHeaders(Uri uri) =>
+      isChargeplusHost(uri.host) || kDebugMode || kProfileMode;
+
+  /// The most redirects [get] follows, as many as `dart:io` follows by
+  /// default.
+  static const _maxRedirects = 5;
+
+  /// Sends a GET to [uri] and follows redirects one hop at a time, so that
+  /// every hop gets [headers] only if [_mayReceiveHeaders] allows its host.
+  /// Automatic redirects would carry the default headers to any host the
+  /// response points at.
+  ///
+  /// As `dart:io` does, `Authorization` is dropped for the rest of the chain
+  /// once a hop goes to another host, scheme or port.
+  ///
+  /// Throws an [http.ClientException] after [_maxRedirects] redirects, for a
+  /// redirect without a usable `location`, and when a redirect would leave
+  /// `https` for another scheme.
+  Future<http.Response> _getFollowingRedirects(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    var target = uri;
+    var hopHeaders = headers;
+    for (var hop = 0; ; hop++) {
+      final request = http.Request('GET', target)..followRedirects = false;
+      if (_mayReceiveHeaders(target)) request.headers.addAll(hopHeaders);
+      final client = http.Client();
+      final http.Response response;
+      try {
+        response = await http.Response.fromStream(await client.send(request));
+      } finally {
+        client.close();
+      }
+      if (!_isRedirect(response.statusCode)) return response;
+      final location = response.headers['location'];
+      if (location == null || location.isEmpty) {
+        throw http.ClientException('Redirect without a location', target);
+      }
+      if (hop >= _maxRedirects) {
+        throw http.ClientException('Redirect limit exceeded', target);
+      }
+      final parsed = Uri.tryParse(location);
+      final next = parsed == null ? null : target.resolveUri(parsed);
+      if (next == null ||
+          !{'http', 'https'}.contains(next.scheme) ||
+          next.host.isEmpty) {
+        throw http.ClientException('Redirect to an invalid location', target);
+      }
+      if (target.scheme == 'https' && next.scheme != 'https') {
+        throw http.ClientException('Redirect from https refused', next);
+      }
+      if (next.host != target.host ||
+          next.scheme != target.scheme ||
+          next.port != target.port) {
+        hopHeaders = {
+          for (final MapEntry(:key, :value) in hopHeaders.entries)
+            if (key.toLowerCase() != 'authorization') key: value,
+        };
+      }
+      target = next;
+    }
+  }
+
+  static bool _isRedirect(int statusCode) =>
+      const {301, 302, 303, 307, 308}.contains(statusCode);
+
+  Future<http.Response> _getOnWeb(Uri uri, Map<String, String> headers) async {
+    if (!_mayReceiveHeaders(uri)) return await http.get(uri);
+
+    final request = http.Request('GET', uri)
+      ..followRedirects = false
+      ..headers.addAll(headers);
+    final client = http.Client();
+    try {
+      return await http.Response.fromStream(await client.send(request));
+    } finally {
+      client.close();
+    }
+  }
+
   /// Convenient getter for status code
   Stream<num> get statusCode async* {
     yield* _controller.stream;
@@ -74,6 +164,17 @@ class ApiRequestHelper {
   /// Calls GET api which will emit [Future] [Map<String, dynamic>]
   ///
   /// Throws a [ServiceException] if response status code is not 200
+  ///
+  /// On native builds, follows up to five redirects and sends the default
+  /// headers only to the hops allowed to receive them.
+  ///
+  /// On the web, throws an [http.ClientException] on any redirect the
+  /// browser would follow (a 3xx with a `Location`) when the request carries
+  /// the default headers: always in debug and profile builds, and in release
+  /// builds only to a Charge+ host. Its message is the browser's generic
+  /// fetch failure, the same as for a network error. A release-build GET to
+  /// another host goes without them and follows redirects as the browser
+  /// does. The [http.ClientException] is not retried.
   Future<dynamic> get({
     required Uri uri,
     String? userToken,
@@ -82,7 +183,6 @@ class ApiRequestHelper {
     Duration timeout = const Duration(minutes: 1),
     int maxAttempts = 3,
   }) async {
-    final isChargeplus = uri.host.contains(chargeplusDomain);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -91,16 +191,10 @@ class ApiRequestHelper {
     );
 
     final retryOptions = RetryOptions(maxAttempts: maxAttempts);
+    final send = kIsWeb ? _getOnWeb : _getFollowingRedirects;
 
     final response = await retryOptions.retry(
-      () => http
-          .get(
-            uri,
-            headers: isChargeplus || kDebugMode || kProfileMode
-                ? headers
-                : null,
-          )
-          .timeout(timeout),
+      () => send(uri, headers).timeout(timeout),
       retryIf: (exception) =>
           exception is SocketException || exception is TimeoutException,
     );
@@ -120,6 +214,10 @@ class ApiRequestHelper {
   ///
   /// [extraHeaders] are sent alongside the default headers. They cannot
   /// override a default header: on a clash the default value wins.
+  ///
+  /// Completing [abortTrigger] aborts the request at whatever stage it has
+  /// reached: the connection closes and the call throws
+  /// [http.RequestAbortedException].
   Future<dynamic> post({
     required Uri uri,
     required Map<String, dynamic> data,
@@ -129,8 +227,9 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
     Map<String, String>? extraHeaders,
+    Future<void>? abortTrigger,
   }) async {
-    final isChargeplus = uri.host.contains(chargeplusDomain);
+    final isChargeplus = isChargeplusHost(uri.host);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -147,8 +246,9 @@ class ApiRequestHelper {
         uri: uri,
         data: data,
         method: 'POST',
-        headers: headers,
+        headers: isChargeplus || kDebugMode || kProfileMode ? headers : {},
         fileData: fileData,
+        abortTrigger: abortTrigger,
       );
 
       final response = await request.send().timeout(timeout);
@@ -161,15 +261,20 @@ class ApiRequestHelper {
         statusController: _controller,
       );
     } else {
-      final response = await http
-          .post(
-            uri,
-            headers: isChargeplus || kDebugMode || kProfileMode
-                ? headers
-                : null,
-            body: jsonEncode(data),
-          )
-          .timeout(timeout);
+      final sentHeaders = isChargeplus || kDebugMode || kProfileMode
+          ? headers
+          : null;
+      final body = jsonEncode(data);
+      final response =
+          await (abortTrigger == null
+                  ? http.post(uri, headers: sentHeaders, body: body)
+                  : _postAbortable(
+                      uri,
+                      headers: sentHeaders,
+                      body: body,
+                      abortTrigger: abortTrigger,
+                    ))
+              .timeout(timeout);
 
       return RequestFunctions.getResponse(
         responseBody: response.body,
@@ -179,6 +284,27 @@ class ApiRequestHelper {
         data: data,
         statusController: _controller,
       );
+    }
+  }
+
+  Future<http.Response> _postAbortable(
+    Uri uri, {
+    required Map<String, String>? headers,
+    required String body,
+    required Future<void> abortTrigger,
+  }) async {
+    final client = http.Client();
+    try {
+      final request = http.AbortableRequest(
+        'POST',
+        uri,
+        abortTrigger: abortTrigger,
+      );
+      if (headers != null) request.headers.addAll(headers);
+      request.body = body;
+      return await http.Response.fromStream(await client.send(request));
+    } finally {
+      client.close();
     }
   }
 
@@ -194,7 +320,7 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
   }) async {
-    final isChargeplus = uri.host.contains(chargeplusDomain);
+    final isChargeplus = isChargeplusHost(uri.host);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -255,7 +381,7 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
   }) async {
-    final isChargeplus = uri.host.contains(chargeplusDomain);
+    final isChargeplus = isChargeplusHost(uri.host);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -315,7 +441,7 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
   }) async {
-    final isChargeplus = uri.host.contains(chargeplusDomain);
+    final isChargeplus = isChargeplusHost(uri.host);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -347,7 +473,9 @@ class ApiRequestHelper {
   Future<Uint8List> readBytes({required Uri uri, String? userToken}) async {
     final byteFile = await http.readBytes(
       uri,
-      headers: userToken != null ? {'Authorization': userToken} : null,
+      headers: userToken != null && _mayReceiveHeaders(uri)
+          ? {'Authorization': userToken}
+          : null,
     );
     return byteFile;
   }
@@ -364,7 +492,9 @@ class ApiRequestHelper {
   }) async {
     final response = await http.get(
       uri,
-      headers: userToken != null ? {'Authorization': userToken} : null,
+      headers: userToken != null && _mayReceiveHeaders(uri)
+          ? {'Authorization': userToken}
+          : null,
     );
     if (response.statusCode >= 400) {
       // As `BaseClient._checkResponseSuccess` builds it in package:http.
