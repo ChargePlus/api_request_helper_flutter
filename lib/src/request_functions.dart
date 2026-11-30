@@ -242,8 +242,7 @@ class RequestFunctions {
           ? int.tryParse(bodyStatus.trim(), radix: 10)
           : bodyStatus;
       // In a JavaScript web build a whole double, Infinity included, is an
-      // `int`; the bound
-      // keeps the check the same on both platforms.
+      // `int`; the bound keeps the check the same on every platform.
       if (parsedStatus is! int || parsedStatus.abs() > _maxSafeInteger) {
         throw const FormatException(
           'The response body status is not an integer',
