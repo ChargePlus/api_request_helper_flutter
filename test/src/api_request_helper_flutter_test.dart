@@ -325,6 +325,101 @@ void main() {
     });
   });
 
+  group('requests with a body', () {
+    final uri = Uri.parse('https://api.chargeplus.co/items/1');
+
+    setUp(() {
+      PackageInfo.setMockInitialValues(
+        appName: 'app',
+        packageName: 'co.chargeplus.app',
+        version: '1.0.0',
+        buildNumber: '1',
+        buildSignature: '',
+      );
+    });
+
+    final calls =
+        <
+          String,
+          (Future<dynamic> Function(ApiRequestHelper), String, String, String)
+        >{
+          'post': (
+            (h) => h.post(uri: uri, data: const {'a': 1}, userToken: 't'),
+            'POST',
+            '{"a":1}',
+            'application/json',
+          ),
+          'patch': (
+            (h) => h.patch(uri: uri, data: const {'a': 1}, userToken: 't'),
+            'PATCH',
+            '{"a":1}',
+            'application/json',
+          ),
+          'put': (
+            (h) => h.put(uri: uri, data: const {'a': 1}, userToken: 't'),
+            'PUT',
+            '{"a":1}',
+            'application/json',
+          ),
+          'put as text/csv': (
+            (h) => h.put(
+              uri: uri,
+              data: const {'a': 1},
+              userToken: 't',
+              contentType: ContentType.csv,
+            ),
+            'PUT',
+            '{"a":1}',
+            'text/csv; charset=utf-8',
+          ),
+          'delete': (
+            (h) => h.delete(uri: uri, data: const {'a': 1}, userToken: 't'),
+            'DELETE',
+            '{"a":1}',
+            'application/json',
+          ),
+          'delete without data': (
+            (h) => h.delete(uri: uri, userToken: 't'),
+            'DELETE',
+            'null',
+            'application/json',
+          ),
+        };
+
+    for (final MapEntry(key: name, value: (call, method, body, contentType))
+        in calls.entries) {
+      test(
+        '$name sends the method, body and headers, and closes its client',
+        () async {
+          final client = _RecordingClient();
+
+          final result = await http.runWithClient(
+            () => call(ApiRequestHelper()),
+            () => client,
+          );
+
+          expect(result, {'ok': true});
+          expect(
+            client.request,
+            isA<http.Request>()
+                .having((r) => r.method, 'method', method)
+                .having((r) => r.url, 'url', uri)
+                .having((r) => r.body, 'body', body)
+                .having((r) => r.followRedirects, 'followRedirects', isTrue)
+                .having(
+                  (r) => r.headers['Content-Type'],
+                  'Content-Type',
+                  contentType,
+                )
+                .having((r) => r.headers['Authorization'], 'Authorization', 't')
+                .having((r) => r.headers['build-number'], 'build-number', '1'),
+          );
+          expect(client.closed, isTrue);
+        },
+      );
+    }
+  });
+
   group('get redirects', () {
     setUp(() {
       PackageInfo.setMockInitialValues(
