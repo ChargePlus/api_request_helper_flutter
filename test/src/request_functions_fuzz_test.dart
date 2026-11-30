@@ -6,12 +6,17 @@ import 'package:api_request_helper_flutter/api_request_helper_flutter.dart';
 import 'package:exceptions_flutter/exceptions_flutter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Seeded random bodies and status codes for [RequestFunctions.getResponse].
+/// Seeded random bodies and status codes for [RequestFunctions.getResponse],
+/// plus bodies nested past the redaction depth cap, and seeded nested maps for
+/// [RequestFunctions.redactSensitive].
 ///
 /// Invariants, per `.claude/extensions/review/gates.md` (Fuzz):
-/// - it returns, or throws a [ServiceException] or a [FormatException];
-///   never an `Error`, which escapes every `on Exception` arm in the apps;
-/// - a thrown [FormatException] carries no part of the body.
+/// - `getResponse` returns, or throws a [ServiceException] or a
+///   [FormatException]; never an `Error`, which escapes every `on Exception`
+///   arm in the apps;
+/// - a thrown [FormatException] carries no part of the body;
+/// - `redactSensitive` leaves no sensitive value at any depth, keeps
+///   `phoneNumber`, and never changes its input.
 ///
 /// Every body hides a few `marker-<n>` strings, so a leak of any part of it
 /// shows up in the exception's text. A failure prints the seed, the case
@@ -26,14 +31,78 @@ void main() {
   final uri = Uri.parse('https://example.com/api');
   final marker = RegExp('marker-[0-9]+');
 
+  // The web JSON decoder overflows on a deep list before getResponse runs.
+  const webDecoderOverflows = 'vm';
+
+  for (final maps in [true, false]) {
+    final shape = maps ? 'map' : 'list';
+    test(
+      'getResponse handles a 200,000-deep $shape body',
+      testOn: maps ? null : webDecoderOverflows,
+      () {
+        final controller = StreamController<num>.broadcast();
+        addTearDown(controller.close);
+        expect(
+          () => RequestFunctions.getResponse(
+            responseBody: _deepBody(200000, maps: maps),
+            statusCode: 200,
+            uri: uri,
+            statusController: controller,
+          ),
+          returnsNormally,
+        );
+      },
+    );
+  }
+
+  test(
+    'getResponse handles a 200,000-deep status in a 203 response',
+    testOn: webDecoderOverflows,
+    () {
+      final controller = StreamController<num>.broadcast();
+      addTearDown(controller.close);
+
+      final result = RequestFunctions.getResponse(
+        responseBody: _deepBody(200000, maps: false, field: 'status'),
+        statusCode: 203,
+        uri: uri,
+        statusController: controller,
+      );
+
+      expect(result, isNull);
+    },
+  );
+
+  test(
+    'getResponse rejects a 200,000-deep status in a 200 response',
+    testOn: webDecoderOverflows,
+    () {
+      final controller = StreamController<num>.broadcast();
+      addTearDown(controller.close);
+
+      expect(
+        () => RequestFunctions.getResponse(
+          responseBody: _deepBody(200000, maps: false, field: 'status'),
+          statusCode: 200,
+          uri: uri,
+          statusController: controller,
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
   for (final seed in seeds) {
     test('getResponse keeps its invariants (seed $seed)', () {
       final random = Random(seed);
       final controller = StreamController<num>.broadcast();
       addTearDown(controller.close);
 
-      for (var i = 0; i < casesPerSeed; i++) {
-        final body = _body(random);
+      const deepCases = [63, 64, 65, 256, 2048];
+      for (var i = 0; i < casesPerSeed + deepCases.length; i++) {
+        final body = i < casesPerSeed
+            ? _body(random)
+            : _deepBody(deepCases[i - casesPerSeed], maps: random.nextBool());
         final status = statuses[random.nextInt(statuses.length)];
         String where() => 'seed=$seed case=$i status=$status body=$body';
 
@@ -57,7 +126,71 @@ void main() {
         }
       }
     });
+
+    test('redactSensitive keeps its invariants (seed $seed)', () {
+      final random = Random(seed);
+      const keyParts = [
+        ['password'],
+        ['token'],
+        ['api', 'key'],
+        ['x', 'api', 'key'],
+        ['authorization'],
+        ['client', 'secret'],
+        ['card', 'number'],
+      ];
+      const separators = ['', '-', '_', ' ', '.'];
+
+      for (var i = 0; i < 100; i++) {
+        final secrets = <String>[];
+        final phones = <String>[];
+        var input = <String, dynamic>{};
+        final levels = 1 + random.nextInt(33);
+        for (var level = 0; level < levels; level++) {
+          final parts = keyParts[random.nextInt(keyParts.length)];
+          final separator = separators[random.nextInt(separators.length)];
+          final key = parts
+              .join(separator)
+              .split('')
+              .map((char) => random.nextBool() ? char.toUpperCase() : char)
+              .join();
+          final secret = '<secret-$seed-$i-$level>';
+          final phone = '<phone-$seed-$i-$level>';
+          secrets.add(secret);
+          phones.add(phone);
+          input = {
+            key: secret,
+            'phoneNumber': phone,
+            'child': random.nextBool() ? input : [input],
+          };
+        }
+
+        final snapshot = json.decode(json.encode(input));
+        final output = RequestFunctions.redactSensitive(input).toString();
+        final reason = 'seed=$seed case=$i input=$snapshot';
+        for (final secret in secrets) {
+          expect(output, isNot(contains(secret)), reason: reason);
+        }
+        for (final phone in phones) {
+          expect(output, contains(phone), reason: reason);
+        }
+        expect(input, equals(snapshot), reason: reason);
+      }
+    });
   }
+}
+
+String _deepBody(int depth, {required bool maps, String field = 'result'}) {
+  final body = StringBuffer('{"$field":');
+  final open = maps ? '{"child":' : '[';
+  final close = maps ? '}' : ']';
+  for (var i = 0; i < depth; i++) {
+    body.write(open);
+  }
+  body.write('{"password":"marker-20000"}');
+  for (var i = 0; i < depth; i++) {
+    body.write(close);
+  }
+  return (body..write('}')).toString();
 }
 
 String _marker(Random random) => 'marker-${random.nextInt(1 << 30)}';
