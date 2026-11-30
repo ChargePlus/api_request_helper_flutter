@@ -388,9 +388,46 @@ void main() {
           visited,
           (url) => http.Response('', 302, headers: {'location': '/loop'}),
         ),
-        throwsA(isA<Exception>()),
+        throwsA(
+          isA<http.ClientException>().having(
+            (e) => e.message,
+            'message',
+            'Redirect limit exceeded',
+          ),
+        ),
       );
       expect(visited, hasLength(6));
+    });
+
+    test('refuses a redirect from https to http', () async {
+      final visited = <String>[];
+      await expectLater(
+        getWith(
+          visited,
+          (url) => http.Response(
+            '',
+            302,
+            headers: {'location': 'http://api.chargeplus.co/plain'},
+          ),
+        ),
+        throwsA(
+          isA<http.ClientException>().having(
+            (e) => e.uri.toString(),
+            'uri',
+            'http://api.chargeplus.co/plain',
+          ),
+        ),
+      );
+      expect(visited, ['https://api.chargeplus.co/start']);
+    });
+
+    test('returns a redirect without a location as it is', () async {
+      final visited = <String>[];
+      await expectLater(
+        getWith(visited, (url) => http.Response('', 304)),
+        throwsA(isA<Exception>()),
+      );
+      expect(visited, hasLength(1));
     });
   });
 

@@ -38,8 +38,8 @@ class ApiRequestHelper {
   bool _mayReceiveHeaders(Uri uri) =>
       isChargeplusHost(uri.host) || kDebugMode || kProfileMode;
 
-  /// The most redirects [get] follows before it returns the redirect
-  /// response itself, as many as `dart:io` follows by default.
+  /// The most redirects [get] follows, as many as `dart:io` follows by
+  /// default.
   static const _maxRedirects = 5;
 
   /// Sends a GET to [uri] and follows redirects one hop at a time, so that
@@ -47,31 +47,46 @@ class ApiRequestHelper {
   /// Automatic redirects would carry the default headers to any host the
   /// response points at.
   ///
-  /// On the web the browser follows redirects itself and the final response
-  /// comes back here, so the loop ends on the first pass.
+  /// Throws an [http.ClientException] after [_maxRedirects] redirects, or
+  /// when a redirect would leave `https` for another scheme. A redirect
+  /// response without a `location` header is returned as it is.
+  ///
+  /// On the web the browser must follow redirects itself (a request that
+  /// refuses them fails on the first one), and it keeps custom headers off
+  /// other origins unless they allow them, so the request goes out once.
   Future<http.Response> _getFollowingRedirects(
     Uri uri,
     Map<String, String> headers,
   ) async {
+    if (kIsWeb) {
+      return await http.get(
+        uri,
+        headers: _mayReceiveHeaders(uri) ? headers : null,
+      );
+    }
     var target = uri;
     for (var hop = 0; ; hop++) {
       final request = http.Request('GET', target)..followRedirects = false;
       if (_mayReceiveHeaders(target)) request.headers.addAll(headers);
       final client = http.Client();
+      final http.Response response;
       try {
-        final response = await http.Response.fromStream(
-          await client.send(request),
-        );
-        final location = response.headers['location'];
-        if (!_isRedirect(response.statusCode) ||
-            location == null ||
-            hop >= _maxRedirects) {
-          return response;
-        }
-        target = target.resolve(location);
+        response = await http.Response.fromStream(await client.send(request));
       } finally {
         client.close();
       }
+      final location = response.headers['location'];
+      if (!_isRedirect(response.statusCode) || location == null) {
+        return response;
+      }
+      if (hop >= _maxRedirects) {
+        throw http.ClientException('Redirect limit exceeded', target);
+      }
+      final next = target.resolve(location);
+      if (target.scheme == 'https' && next.scheme != 'https') {
+        throw http.ClientException('Redirect from https refused', next);
+      }
+      target = next;
     }
   }
 
