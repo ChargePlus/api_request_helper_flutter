@@ -322,6 +322,158 @@ void main() {
     });
   });
 
+  group('get redirects', () {
+    setUp(() {
+      PackageInfo.setMockInitialValues(
+        appName: 'app',
+        packageName: 'co.chargeplus.app',
+        version: '1.0.0',
+        buildNumber: '1',
+        buildSignature: '',
+      );
+    });
+
+    Future<dynamic> getWith(
+      List<String> visited,
+      http.Response Function(Uri url) respond,
+    ) {
+      return http.runWithClient(
+        () => ApiRequestHelper().get(
+          uri: Uri.parse('https://api.chargeplus.co/start'),
+        ),
+        () => MockClient((request) async {
+          visited.add(request.url.toString());
+          return respond(request.url);
+        }),
+      );
+    }
+
+    http.Response ok() => http.Response(
+      jsonEncode({
+        'status': 200,
+        'result': {'done': true},
+      }),
+      200,
+    );
+
+    test('follows absolute and relative redirects to the result', () async {
+      final visited = <String>[];
+      final result = await getWith(visited, (url) {
+        switch (url.path) {
+          case '/start':
+            return http.Response(
+              '',
+              301,
+              headers: {'location': 'https://files.chargeplus.co/next'},
+            );
+          case '/next':
+            return http.Response('', 307, headers: {'location': '/final'});
+          default:
+            return ok();
+        }
+      });
+
+      expect(result, {'done': true});
+      expect(visited, [
+        'https://api.chargeplus.co/start',
+        'https://files.chargeplus.co/next',
+        'https://files.chargeplus.co/final',
+      ]);
+    });
+
+    test('stops after five redirects', () async {
+      final visited = <String>[];
+      await expectLater(
+        getWith(
+          visited,
+          (url) => http.Response('', 302, headers: {'location': '/loop'}),
+        ),
+        throwsA(
+          isA<http.ClientException>().having(
+            (e) => e.message,
+            'message',
+            'Redirect limit exceeded',
+          ),
+        ),
+      );
+      expect(visited, hasLength(6));
+    });
+
+    test('refuses a redirect from https to http', () async {
+      final visited = <String>[];
+      await expectLater(
+        getWith(
+          visited,
+          (url) => http.Response(
+            '',
+            302,
+            headers: {'location': 'http://api.chargeplus.co/plain'},
+          ),
+        ),
+        throwsA(
+          isA<http.ClientException>().having(
+            (e) => e.uri.toString(),
+            'uri',
+            'http://api.chargeplus.co/plain',
+          ),
+        ),
+      );
+      expect(visited, ['https://api.chargeplus.co/start']);
+    });
+
+    for (final location in [null, '', 'mailto:a@example.com', 'http://[::1']) {
+      test('fails on a redirect to ${location ?? 'no location'}', () async {
+        final visited = <String>[];
+        await expectLater(
+          getWith(
+            visited,
+            (url) => http.Response('', 302, headers: {'location': ?location}),
+          ),
+          throwsA(isA<http.ClientException>()),
+        );
+        expect(visited, hasLength(1));
+      });
+    }
+
+    test('drops Authorization once a redirect changes host', () async {
+      final sent = <String, String?>{};
+      await http.runWithClient(
+        () => ApiRequestHelper().get(
+          uri: Uri.parse('https://api.chargeplus.co/start'),
+          userToken: 'test-token',
+        ),
+        () => MockClient((request) async {
+          sent[request.url.toString()] = request.headers['Authorization'];
+          return switch (request.url.path) {
+            '/start' => http.Response(
+              '',
+              302,
+              headers: {'location': '/same-host'},
+            ),
+            '/same-host' => http.Response(
+              '',
+              302,
+              headers: {'location': 'https://files.chargeplus.co/other'},
+            ),
+            '/other' => http.Response(
+              '',
+              302,
+              headers: {'location': 'https://api.chargeplus.co/back'},
+            ),
+            _ => ok(),
+          };
+        }),
+      );
+
+      expect(sent, {
+        'https://api.chargeplus.co/start': 'test-token',
+        'https://api.chargeplus.co/same-host': 'test-token',
+        'https://files.chargeplus.co/other': null,
+        'https://api.chargeplus.co/back': null,
+      });
+    });
+  });
+
   // Run with `flutter test --dart-define=dart.vm.product=true` to check the
   // release-build host gate: debug and profile builds send every header to
   // every host, so the group is skipped there.
@@ -394,6 +546,73 @@ void main() {
           }
         },
       );
+    }
+
+    test('get sends no key, token or Authorization to a redirect target '
+        'on another host', () async {
+      final requests = <http.BaseRequest>[];
+      await http.runWithClient(
+        () => ApiRequestHelper().get(
+          uri: Uri.parse('https://api.chargeplus.co/a'),
+          userToken: 'test-token',
+        ),
+        () => MockClient((request) async {
+          requests.add(request);
+          if (request.url.host == 'api.chargeplus.co') {
+            return http.Response(
+              '',
+              302,
+              headers: {'location': 'https://example.com/b'},
+            );
+          }
+          return http.Response(
+            jsonEncode({'status': 200, 'result': <String, dynamic>{}}),
+            200,
+          );
+        }),
+      );
+
+      expect(requests.map((r) => r.url.host), [
+        'api.chargeplus.co',
+        'example.com',
+      ]);
+      final first = requests.first.headers.keys.map((k) => k.toLowerCase());
+      final second = requests.last.headers.keys.map((k) => k.toLowerCase());
+      for (final header in secretHeaders) {
+        expect(first, contains(header), reason: header);
+        expect(second, isNot(contains(header)), reason: header);
+      }
+    });
+
+    for (final name in ['readBytes', 'readBytesWithHeaders']) {
+      Future<dynamic> read(Uri uri) => name == 'readBytes'
+          ? ApiRequestHelper().readBytes(uri: uri, userToken: 'test-token')
+          : ApiRequestHelper().readBytesWithHeaders(
+              uri: uri,
+              userToken: 'test-token',
+            );
+
+      test('$name sends Authorization only to a Charge+ host', () async {
+        final sent = <String, String?>{};
+        Future<void> fetch(String url) => http.runWithClient(
+          () => read(Uri.parse(url)),
+          () => MockClient((request) async {
+            sent[request.url.host] = request.headers.entries
+                .where((e) => e.key.toLowerCase() == 'authorization')
+                .map((e) => e.value)
+                .firstOrNull;
+            return http.Response.bytes(const [1], 200);
+          }),
+        );
+
+        await fetch('https://files.chargeplus.co/a');
+        await fetch('https://chargeplus.co.example.com/a');
+
+        expect(sent, {
+          'files.chargeplus.co': 'test-token',
+          'chargeplus.co.example.com': null,
+        });
+      });
     }
   });
 }
