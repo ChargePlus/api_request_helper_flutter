@@ -277,7 +277,7 @@ void main() {
           );
           await controller.close();
           expect(await emittedStatuses, isEmpty);
-          // On the web json.decode reads 422.0 as an int, which is accepted.
+          // In a JavaScript web build json.decode reads 422.0 as an int.
         }, testOn: status == '422.0' ? 'vm' : null);
       }
 

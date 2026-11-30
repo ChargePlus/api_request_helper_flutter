@@ -169,8 +169,9 @@ class RequestFunctions {
   /// that parses as a base-10 integer after trimming, no larger in
   /// magnitude than 2^53 - 1. Invalid bodies or
   /// statuses throw a [FormatException]. Numeric 200, including 200.0,
-  /// keeps the HTTP status. On the web a JSON number with no fractional
-  /// part (such as 422.0) is an integer, so it is accepted there. An
+  /// keeps the HTTP status. In a JavaScript web build (dart2js or DDC, not
+  /// wasm) a JSON number with no fractional part (such as 422.0) is an
+  /// integer, so it is accepted there. An
   /// effective status of 200, 203, 204 or 214 returns `result` when
   /// [isResult] is true, or the full map otherwise. Other effective statuses
   /// throw a [ServiceException].
@@ -240,7 +241,8 @@ class RequestFunctions {
       final parsedStatus = bodyStatus is String
           ? int.tryParse(bodyStatus.trim(), radix: 10)
           : bodyStatus;
-      // On the web a whole double, Infinity included, is an `int`; the bound
+      // In a JavaScript web build a whole double, Infinity included, is an
+      // `int`; the bound
       // keeps the check the same on both platforms.
       if (parsedStatus is! int || parsedStatus.abs() > _maxSafeInteger) {
         throw const FormatException(
