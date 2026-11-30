@@ -227,6 +227,66 @@ void main() {
       });
     });
 
+    group('getResponse with an empty body', () {
+      final uri = Uri.parse('https://example.com/api');
+      late StreamController<num> statusController;
+
+      setUp(() => statusController = StreamController<num>());
+      tearDown(() => statusController.close());
+
+      for (final (status, body, description) in [
+        (200, '', 'empty'),
+        (204, '', 'empty'),
+        (200, ' \n\t', 'whitespace-only'),
+      ]) {
+        for (final isResult in [true, false]) {
+          test('$status $description body with isResult $isResult', () async {
+            final emittedStatus = statusController.stream.first;
+
+            expect(
+              RequestFunctions.getResponse(
+                responseBody: body,
+                statusCode: status,
+                uri: uri,
+                statusController: statusController,
+                isResult: isResult,
+              ),
+              isResult ? isNull : equals(<String, dynamic>{}),
+            );
+            expect(await emittedStatus, status);
+          });
+        }
+      }
+
+      test('500 throws a ServiceException and emits the status', () async {
+        final emittedStatus = statusController.stream.first;
+
+        expect(
+          () => RequestFunctions.getResponse(
+            responseBody: '',
+            statusCode: 500,
+            uri: uri,
+            statusController: statusController,
+          ),
+          throwsA(
+            isA<ServiceException>()
+                .having((e) => e.code, 'code', 'internal-server-error')
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Server has encountered issue',
+                )
+                .having(
+                  (e) => e.displayMessageKey,
+                  'displayMessageKey',
+                  isNull,
+                ),
+          ),
+        );
+        expect(await emittedStatus, 500);
+      });
+    });
+
     group('getResponse with a body that is not the envelope', () {
       final mockUri = Uri.parse('https://example.com/api');
       late StreamController<num> statusController;
@@ -317,7 +377,6 @@ void main() {
       for (final (name, body, statusCode) in [
         ('a body that is not JSON', '<html>secret-marker</html>', 502),
         ('a truncated JSON body', '{"token":"secret-marker"', 200),
-        ('an empty body', '', 200),
         // A contract violation stays loud, not a success.
         (
           'a body status that is not a number',

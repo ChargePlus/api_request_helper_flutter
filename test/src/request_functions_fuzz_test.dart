@@ -92,7 +92,15 @@ String _body(Random random) {
     case 0:
       // Not JSON at all: a proxy page, a truncated or empty response.
       final text = _marker(random);
-      final bodies = ['', '<html>$text</html>', '{"token":"$text"', text, '{'];
+      final bodies = [
+        '',
+        '   ',
+        '\n',
+        '<html>$text</html>',
+        '{"token":"$text"',
+        text,
+        '{',
+      ];
       return bodies[random.nextInt(bodies.length)];
     case 1:
       // JSON, but not the envelope.

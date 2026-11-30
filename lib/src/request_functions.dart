@@ -152,10 +152,20 @@ class RequestFunctions {
     );
   }
 
-  /// Handles the HTTP response and emits the status code to the status
-  /// controller
+  static const _successStatusCodes = <num>{200, 203, 204, 214};
+
+  /// Handles the HTTP response and emits the effective status code.
   ///
-  /// Throws a [ServiceException] if the status code is not 200
+  /// For an empty or whitespace-only body, emits the HTTP status code.
+  /// Statuses 200, 203, 204 and 214 return null when [isResult] is true
+  /// (the default), or an empty map otherwise. Other statuses throw a
+  /// [ServiceException] based on the HTTP status alone.
+  ///
+  /// A non-empty body must be a JSON object with a numeric status if it
+  /// overrides HTTP 200, or this throws a [FormatException]. For a valid
+  /// envelope, the same success statuses return its result or the full map
+  /// according to [isResult]. Other effective statuses throw a
+  /// [ServiceException].
   ///
   /// Parameters:
   /// - [responseBody] The body of the HTTP response
@@ -171,6 +181,17 @@ class RequestFunctions {
     Map<String, dynamic> data = const {},
     bool isResult = true,
   }) {
+    if (responseBody.trim().isEmpty) {
+      statusController.add(statusCode);
+      if (_successStatusCodes.contains(statusCode)) {
+        return isResult ? null : <String, dynamic>{};
+      }
+      throw getException(
+        statusCode: statusCode,
+        stackTrace: StackTrace.current,
+      );
+    }
+
     /// Decode the response body to a map
     ///
     /// A body that is valid JSON but not an object (a bare array, a string, a
@@ -222,45 +243,35 @@ class RequestFunctions {
       data: data,
     );
 
-    /// Switch on the status code and return the appropriate response
-    switch (effectiveStatusCode) {
-      case 200:
-      case 203:
-      case 204:
-      case 214:
-        if (isResult) {
-          return mappedResponse['result'];
-        } else {
-          return mappedResponse;
-        }
-      default:
-
-        /// Throw a ServiceException based on the status code
-        /// and the 'message' field in the response body
-        /// and the 'displayMessageKey' field in the response body (if any)
-        ///
-        /// An error body does not always follow the envelope: a proxy, a WAF or
-        /// a rejected request can answer without a `result` map, or with a
-        /// `message` that is not a string. Reading those with a cast threw a
-        /// [TypeError] while building the exception, so no [ServiceException]
-        /// was ever raised and the caller was left waiting.
-        final result = mappedResponse['result'];
-        final key = result is Map<String, dynamic>
-            ? result['display_message_key']
-            : null;
-        final displayMessageKey = key is String ? key : null;
-
-        final message = mappedResponse['message'] ?? mappedResponse['msg'];
-        final errorMessage = message is String ? message : null;
-
-        final exception = getException(
-          statusCode: effectiveStatusCode,
-          errorMessage: errorMessage,
-          displayMessageKey: displayMessageKey,
-          stackTrace: StackTrace.current,
-        );
-        throw exception;
+    if (_successStatusCodes.contains(effectiveStatusCode)) {
+      return isResult ? mappedResponse['result'] : mappedResponse;
     }
+
+    /// Throw a ServiceException based on the status code
+    /// and the 'message' field in the response body
+    /// and the 'displayMessageKey' field in the response body (if any)
+    ///
+    /// An error body does not always follow the envelope: a proxy, a WAF or
+    /// a rejected request can answer without a `result` map, or with a
+    /// `message` that is not a string. Reading those with a cast threw a
+    /// [TypeError] while building the exception, so no [ServiceException]
+    /// was ever raised and the caller was left waiting.
+    final result = mappedResponse['result'];
+    final key = result is Map<String, dynamic>
+        ? result['display_message_key']
+        : null;
+    final displayMessageKey = key is String ? key : null;
+
+    final message = mappedResponse['message'] ?? mappedResponse['msg'];
+    final errorMessage = message is String ? message : null;
+
+    final exception = getException(
+      statusCode: effectiveStatusCode,
+      errorMessage: errorMessage,
+      displayMessageKey: displayMessageKey,
+      stackTrace: StackTrace.current,
+    );
+    throw exception;
   }
 
   /// [text] when it holds something besides whitespace, otherwise null.
