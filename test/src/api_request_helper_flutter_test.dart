@@ -421,13 +421,56 @@ void main() {
       expect(visited, ['https://api.chargeplus.co/start']);
     });
 
-    test('returns a redirect without a location as it is', () async {
-      final visited = <String>[];
-      await expectLater(
-        getWith(visited, (url) => http.Response('', 304)),
-        throwsA(isA<Exception>()),
+    for (final location in [null, '', 'mailto:a@example.com', 'http://[::1']) {
+      test('fails on a redirect to ${location ?? 'no location'}', () async {
+        final visited = <String>[];
+        await expectLater(
+          getWith(
+            visited,
+            (url) => http.Response('', 302, headers: {'location': ?location}),
+          ),
+          throwsA(isA<http.ClientException>()),
+        );
+        expect(visited, hasLength(1));
+      });
+    }
+
+    test('drops Authorization once a redirect changes host', () async {
+      final sent = <String, String?>{};
+      await http.runWithClient(
+        () => ApiRequestHelper().get(
+          uri: Uri.parse('https://api.chargeplus.co/start'),
+          userToken: 'test-token',
+        ),
+        () => MockClient((request) async {
+          sent[request.url.toString()] = request.headers['Authorization'];
+          return switch (request.url.path) {
+            '/start' => http.Response(
+              '',
+              302,
+              headers: {'location': '/same-host'},
+            ),
+            '/same-host' => http.Response(
+              '',
+              302,
+              headers: {'location': 'https://files.chargeplus.co/other'},
+            ),
+            '/other' => http.Response(
+              '',
+              302,
+              headers: {'location': 'https://api.chargeplus.co/back'},
+            ),
+            _ => ok(),
+          };
+        }),
       );
-      expect(visited, hasLength(1));
+
+      expect(sent, {
+        'https://api.chargeplus.co/start': 'test-token',
+        'https://api.chargeplus.co/same-host': 'test-token',
+        'https://files.chargeplus.co/other': null,
+        'https://api.chargeplus.co/back': null,
+      });
     });
   });
 

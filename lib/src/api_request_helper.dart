@@ -47,9 +47,12 @@ class ApiRequestHelper {
   /// Automatic redirects would carry the default headers to any host the
   /// response points at.
   ///
-  /// Throws an [http.ClientException] after [_maxRedirects] redirects, or
-  /// when a redirect would leave `https` for another scheme. A redirect
-  /// response without a `location` header is returned as it is.
+  /// As `dart:io` does, `Authorization` is dropped for the rest of the chain
+  /// once a hop goes to another host, scheme or port.
+  ///
+  /// Throws an [http.ClientException] after [_maxRedirects] redirects, for a
+  /// redirect without a usable `location`, and when a redirect would leave
+  /// `https` for another scheme.
   ///
   /// On the web the browser must follow redirects itself (a request that
   /// refuses them fails on the first one), and it keeps custom headers off
@@ -65,9 +68,10 @@ class ApiRequestHelper {
       );
     }
     var target = uri;
+    var hopHeaders = headers;
     for (var hop = 0; ; hop++) {
       final request = http.Request('GET', target)..followRedirects = false;
-      if (_mayReceiveHeaders(target)) request.headers.addAll(headers);
+      if (_mayReceiveHeaders(target)) request.headers.addAll(hopHeaders);
       final client = http.Client();
       final http.Response response;
       try {
@@ -75,16 +79,31 @@ class ApiRequestHelper {
       } finally {
         client.close();
       }
+      if (!_isRedirect(response.statusCode)) return response;
       final location = response.headers['location'];
-      if (!_isRedirect(response.statusCode) || location == null) {
-        return response;
+      if (location == null || location.isEmpty) {
+        throw http.ClientException('Redirect without a location', target);
       }
       if (hop >= _maxRedirects) {
         throw http.ClientException('Redirect limit exceeded', target);
       }
-      final next = target.resolve(location);
+      final parsed = Uri.tryParse(location);
+      final next = parsed == null ? null : target.resolveUri(parsed);
+      if (next == null ||
+          !{'http', 'https'}.contains(next.scheme) ||
+          next.host.isEmpty) {
+        throw http.ClientException('Redirect to an invalid location', target);
+      }
       if (target.scheme == 'https' && next.scheme != 'https') {
         throw http.ClientException('Redirect from https refused', next);
+      }
+      if (next.host != target.host ||
+          next.scheme != target.scheme ||
+          next.port != target.port) {
+        hopHeaders = {
+          for (final MapEntry(:key, :value) in hopHeaders.entries)
+            if (key.toLowerCase() != 'authorization') key: value,
+        };
       }
       target = next;
     }
