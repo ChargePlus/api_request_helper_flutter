@@ -6,10 +6,11 @@ step.
 
 This library has no screen and no end user. Its users are the apps
 (chargeplus_customer, chargeplus_partner, chargeplus_customer_web) and the
-domain packages under their `packages/`, which pull it by unpinned git URL
-with gitignored lock files. So the gates ask two questions of every diff:
-is the code right, and what does it do to every consumer on its next
-`pub get`. CI answers what a machine answers the same way every time; these
+domain packages under their `packages/`, which pull it by git URL with
+gitignored lock files: chargeplus_customer pinned to a commit SHA and
+bumped by PR, the other two tracking `main`. So the gates ask two questions
+of every diff: is the code right, and what does it do to every consumer
+once it picks up the release. CI answers what a machine answers the same way every time; these
 gates keep the judgement.
 
 ## The gates
@@ -145,9 +146,10 @@ most severe one:
 Diff the exported surface, not only `lib/api_request_helper_flutter.dart`:
 `git diff origin/develop...HEAD -- lib/ pubspec.yaml`. Behavior and
 Breaking are hard stops for Ezra (`pstack.md`, hard stop 1). A Breaking
-change ships as add-new, migrate-callers, delete-old across releases
-(`/pstack:principle-migrate-callers-then-delete-legacy-apis`) unless Ezra
-says otherwise.
+change lands in lockstep by default: the library PR merges only with
+matching PRs ready in all three apps. For a change that touches very many
+call sites, Ezra may approve add new, migrate callers, delete old across
+releases instead.
 
 ## Consumer impact
 
@@ -318,9 +320,9 @@ this list.
   the controller.
 - **The 200 envelope.** An HTTP 200 whose body `status` is not 200 takes
   the body's status. Changing that is a Behavior change.
-- **`exceptions_flutter` is unpinned too.** A change there (a field, the
-  `props` list) changes this library's exceptions and tests on the next
-  `pub get`.
+- **`exceptions_flutter` is unpinned in this library's `pubspec.yaml`.**
+  A change there (a field, the `props` list) changes this library's
+  exceptions and tests on the next `pub get`.
 
 ## The Review gates block
 
