@@ -33,6 +33,51 @@ class ApiRequestHelper {
   bool isChargeplusHost(String host) =>
       host == chargeplusDomain || host.endsWith('.$chargeplusDomain');
 
+  /// Whether a request to [uri] may carry the default headers: always in
+  /// debug and profile builds, and only to a Charge+ host in release builds.
+  bool _mayReceiveHeaders(Uri uri) =>
+      isChargeplusHost(uri.host) || kDebugMode || kProfileMode;
+
+  /// The most redirects [get] follows before it returns the redirect
+  /// response itself, as many as `dart:io` follows by default.
+  static const _maxRedirects = 5;
+
+  /// Sends a GET to [uri] and follows redirects one hop at a time, so that
+  /// every hop gets [headers] only if [_mayReceiveHeaders] allows its host.
+  /// Automatic redirects would carry the default headers to any host the
+  /// response points at.
+  ///
+  /// On the web the browser follows redirects itself and the final response
+  /// comes back here, so the loop ends on the first pass.
+  Future<http.Response> _getFollowingRedirects(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    var target = uri;
+    for (var hop = 0; ; hop++) {
+      final request = http.Request('GET', target)..followRedirects = false;
+      if (_mayReceiveHeaders(target)) request.headers.addAll(headers);
+      final client = http.Client();
+      try {
+        final response = await http.Response.fromStream(
+          await client.send(request),
+        );
+        final location = response.headers['location'];
+        if (!_isRedirect(response.statusCode) ||
+            location == null ||
+            hop >= _maxRedirects) {
+          return response;
+        }
+        target = target.resolve(location);
+      } finally {
+        client.close();
+      }
+    }
+  }
+
+  static bool _isRedirect(int statusCode) =>
+      const {301, 302, 303, 307, 308}.contains(statusCode);
+
   /// Convenient getter for status code
   Stream<num> get statusCode async* {
     yield* _controller.stream;
@@ -89,7 +134,6 @@ class ApiRequestHelper {
     Duration timeout = const Duration(minutes: 1),
     int maxAttempts = 3,
   }) async {
-    final isChargeplus = isChargeplusHost(uri.host);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -100,14 +144,7 @@ class ApiRequestHelper {
     final retryOptions = RetryOptions(maxAttempts: maxAttempts);
 
     final response = await retryOptions.retry(
-      () => http
-          .get(
-            uri,
-            headers: isChargeplus || kDebugMode || kProfileMode
-                ? headers
-                : null,
-          )
-          .timeout(timeout),
+      () => _getFollowingRedirects(uri, headers).timeout(timeout),
       retryIf: (exception) =>
           exception is SocketException || exception is TimeoutException,
     );
@@ -386,7 +423,9 @@ class ApiRequestHelper {
   Future<Uint8List> readBytes({required Uri uri, String? userToken}) async {
     final byteFile = await http.readBytes(
       uri,
-      headers: userToken != null ? {'Authorization': userToken} : null,
+      headers: userToken != null && _mayReceiveHeaders(uri)
+          ? {'Authorization': userToken}
+          : null,
     );
     return byteFile;
   }
@@ -403,7 +442,9 @@ class ApiRequestHelper {
   }) async {
     final response = await http.get(
       uri,
-      headers: userToken != null ? {'Authorization': userToken} : null,
+      headers: userToken != null && _mayReceiveHeaders(uri)
+          ? {'Authorization': userToken}
+          : null,
     );
     if (response.statusCode >= 400) {
       // As `BaseClient._checkResponseSuccess` builds it in package:http.
