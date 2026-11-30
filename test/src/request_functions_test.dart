@@ -257,6 +257,9 @@ void main() {
         '{"a":1}',
         '[]',
         'null',
+        '1e400',
+        '"9007199254740992"',
+        '"99999999999999999999999999"',
       ]) {
         test('rejects $status without exposing or emitting it', () async {
           expect(

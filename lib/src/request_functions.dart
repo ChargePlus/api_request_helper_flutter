@@ -154,6 +154,9 @@ class RequestFunctions {
 
   static const _successStatusCodes = <num>{200, 203, 204, 214};
 
+  /// The largest integer JavaScript represents exactly (2^53 - 1).
+  static const _maxSafeInteger = 9007199254740991;
+
   /// Handles the HTTP response and emits the effective status code.
   ///
   /// For an empty or whitespace-only body, emits the HTTP status code.
@@ -163,7 +166,8 @@ class RequestFunctions {
   ///
   /// A non-empty body must be a JSON object. For HTTP 200, a present body
   /// status that differs from numeric 200 must be an integer or a string
-  /// that parses as a base-10 integer after trimming. Invalid bodies or
+  /// that parses as a base-10 integer after trimming, no larger in
+  /// magnitude than 2^53 - 1. Invalid bodies or
   /// statuses throw a [FormatException]. Numeric 200, including 200.0,
   /// keeps the HTTP status. On the web a JSON number with no fractional
   /// part (such as 422.0) is an integer, so it is accepted there. An
@@ -236,7 +240,9 @@ class RequestFunctions {
       final parsedStatus = bodyStatus is String
           ? int.tryParse(bodyStatus.trim(), radix: 10)
           : bodyStatus;
-      if (parsedStatus is! int) {
+      // On the web a whole double, Infinity included, is an `int`; the bound
+      // keeps the check the same on both platforms.
+      if (parsedStatus is! int || parsedStatus.abs() > _maxSafeInteger) {
         throw const FormatException(
           'The response body status is not an integer',
         );
