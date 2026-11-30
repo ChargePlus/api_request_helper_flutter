@@ -98,7 +98,7 @@ void main() {
     };
 
     for (final MapEntry(key: method, value: send) in requests.entries) {
-      for (final status in [307, 308]) {
+      for (final status in [302, 303, 307, 308]) {
         test(
           '$method with default headers refuses a $status redirect',
           () async {

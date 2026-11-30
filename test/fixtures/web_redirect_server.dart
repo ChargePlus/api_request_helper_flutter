@@ -20,12 +20,15 @@ Future<void> main(List<String> args) async {
 
     switch (request.uri.path) {
       case '/redirect':
+      case '/redirect-302':
+      case '/redirect-303':
       case '/redirect-307':
       case '/redirect-308':
         await request.drain<void>();
         _setCorsHeaders(request);
         request.response
           ..statusCode = switch (request.uri.path) {
+            '/redirect-303' => HttpStatus.seeOther,
             '/redirect-307' => HttpStatus.temporaryRedirect,
             '/redirect-308' => HttpStatus.permanentRedirect,
             _ => HttpStatus.found,
