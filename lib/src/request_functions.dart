@@ -178,7 +178,17 @@ class RequestFunctions {
     /// [FormatException], the type `json.decode` already raises for a body that
     /// is not JSON at all, instead of letting the cast throw a [TypeError]: an
     /// `Error`, which no `on Exception` arm above can catch.
-    final decoded = json.decode(responseBody);
+    ///
+    /// None of these exceptions carries the body: `json.decode`'s own
+    /// [FormatException] keeps it as its `source` and prints it, and a body
+    /// (a proxy error page, a truncated response) can hold things that must
+    /// not reach a log or a crash report.
+    final Object? decoded;
+    try {
+      decoded = json.decode(responseBody);
+    } on FormatException {
+      throw const FormatException('The response body is not JSON');
+    }
     if (decoded is! Map<String, dynamic>) {
       // No `source`: a FormatException prints the start of it, and an error
       // body can carry things that should not reach a crash report.
@@ -192,7 +202,13 @@ class RequestFunctions {
     if (statusCode == 200 &&
         mappedResponse.containsKey('status') &&
         mappedResponse['status'] != 200) {
-      effectiveStatusCode = num.parse(mappedResponse['status'].toString());
+      final bodyStatus = num.tryParse(mappedResponse['status'].toString());
+      if (bodyStatus == null) {
+        // No value: a status that is not a number is not trusted to be safe
+        // to print.
+        throw const FormatException('The response body status is not a number');
+      }
+      effectiveStatusCode = bodyStatus;
     }
 
     /// Emit the status code to the status controller
