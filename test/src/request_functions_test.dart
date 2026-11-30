@@ -312,6 +312,34 @@ void main() {
         );
       });
 
+      // A FormatException prints its message and its source; neither may
+      // carry any part of the body.
+      for (final (name, body, statusCode) in [
+        ('a body that is not JSON', '<html>secret-marker</html>', 502),
+        ('a truncated JSON body', '{"token":"secret-marker"', 200),
+        ('an empty body', '', 200),
+        (
+          'a body status that is not a number',
+          '{"status":"secret-marker"}',
+          200,
+        ),
+      ]) {
+        test('$name throws a FormatException without the body', () {
+          expect(
+            () => call(body, statusCode: statusCode),
+            throwsA(
+              isA<FormatException>()
+                  .having((e) => e.source, 'source', isNull)
+                  .having(
+                    (e) => e.toString(),
+                    'toString',
+                    isNot(contains('secret-marker')),
+                  ),
+            ),
+          );
+        });
+      }
+
       test('a body status that is not a number stays an error', () {
         // Unchanged from before: a contract violation is loud, not a success.
         expect(
