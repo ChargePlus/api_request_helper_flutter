@@ -159,7 +159,7 @@ class ApiRequestHelper {
         uri: uri,
         data: data,
         method: 'POST',
-        headers: headers,
+        headers: isChargeplus || kDebugMode || kProfileMode ? headers : {},
         fileData: fileData,
         abortTrigger: abortTrigger,
       );

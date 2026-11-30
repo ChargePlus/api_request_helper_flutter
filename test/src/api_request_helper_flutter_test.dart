@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:api_request_helper_flutter/api_request_helper_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -320,6 +320,81 @@ void main() {
         expect(bytes, body);
       });
     });
+  });
+
+  // Run with `flutter test --dart-define=dart.vm.product=true` to check the
+  // release-build host gate: debug and profile builds send every header to
+  // every host, so the group is skipped there.
+  group('release builds', skip: !kReleaseMode, () {
+    final other = Uri.parse('https://chargeplus.co.example.com/upload');
+    const secretHeaders = ['authorization', 'x-api-key', 'x-api-token'];
+    late Map<String, String> sentHeaders;
+
+    setUp(() {
+      PackageInfo.setMockInitialValues(
+        appName: 'app',
+        packageName: 'co.chargeplus.app',
+        version: '1.0.0',
+        buildNumber: '1',
+        buildSignature: '',
+      );
+    });
+
+    Future<void> send(Future<dynamic> Function(ApiRequestHelper) call) {
+      return http.runWithClient(
+        () => call(ApiRequestHelper()),
+        () => MockClient((request) async {
+          sentHeaders = request.headers.map(
+            (key, value) => MapEntry(key.toLowerCase(), value),
+          );
+          return http.Response(
+            jsonEncode({'status': 200, 'result': <String, dynamic>{}}),
+            200,
+          );
+        }),
+      );
+    }
+
+    final calls = <String, Future<dynamic> Function(ApiRequestHelper)>{
+      'get': (h) => h.get(uri: other, userToken: 'test-token'),
+      'post': (h) =>
+          h.post(uri: other, data: const {}, userToken: 'test-token'),
+      'post form data': (h) => h.post(
+        uri: other,
+        data: const {'a': 'b'},
+        userToken: 'test-token',
+        contentType: ContentType.formData,
+      ),
+      'patch': (h) =>
+          h.patch(uri: other, data: const {}, userToken: 'test-token'),
+      'patch form data': (h) => h.patch(
+        uri: other,
+        data: const {'a': 'b'},
+        userToken: 'test-token',
+        contentType: ContentType.formData,
+      ),
+      'put': (h) => h.put(uri: other, data: const {}, userToken: 'test-token'),
+      'put form data': (h) => h.put(
+        uri: other,
+        data: const {'a': 'b'},
+        userToken: 'test-token',
+        contentType: ContentType.formData,
+      ),
+      'delete': (h) => h.delete(uri: other, userToken: 'test-token'),
+    };
+
+    for (final MapEntry(key: name, value: call) in calls.entries) {
+      test(
+        '$name sends no key, token or Authorization to another host',
+        () async {
+          await send(call);
+
+          for (final header in secretHeaders) {
+            expect(sentHeaders.containsKey(header), isFalse, reason: header);
+          }
+        },
+      );
+    }
   });
 }
 
