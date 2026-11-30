@@ -7,9 +7,10 @@ own, only quality gates on top. A gate never replaces a pstack step, and a
 pstack step never skips a gate. pstack yields only at the hard stops below.
 
 This is the HTTP layer under every network call the apps make, pulled by
-unpinned git URL (CLAUDE.md). A change that lands on `main` reaches every
-consumer on its next `pub get`, so the gates weigh the consumers as much as
-the code.
+git URL (CLAUDE.md). A release reaches chargeplus_partner and
+chargeplus_customer_web on their next `pub get`. chargeplus_customer moves
+only through a SHA bump PR, which can pick a `develop` commit before any
+release. So the gates weigh the consumers as much as the code.
 
 Ezra's words in chat come first, and grant only what they name. "Keep
 going", "run until done" or "be fully autonomous" is not approval for any
@@ -101,7 +102,7 @@ hard stop.
 
 | Stage | Add-on |
 | --- | --- |
-| Design | For any change to a public symbol or to retries, headers, status mapping, parsing, timeouts or logging, classify it first (`review/gates.md`, API compatibility). A Breaking change follows `/pstack:principle-migrate-callers-then-delete-legacy-apis`: add the new API beside the old, migrate every consumer, delete the old one in a later release. |
+| Design | For any change to a public symbol or to retries, headers, status mapping, parsing, timeouts or logging, classify it first (`review/gates.md`, API compatibility). A Breaking change lands in lockstep: the library PR merges only with matching PRs ready in all three apps. For a change that touches very many call sites, Ezra may approve add new, migrate callers, delete old across releases instead. |
 | Build | pstack's code delegate is the `codex` subagent where Codex is available (Codex builds in its own worktree), else Claude. CLAUDE.md binds every delegate. A bug fix proves RED then GREEN on the test that ships. |
 | Before commit | The `deslop` skill: cleanup, then `dart format --line-length 80 --set-exit-if-changed lib test`, `flutter analyze lib test` and `very_good test -j 4 --coverage --test-randomize-ordering-seed random` (CLAUDE.md, Verify). A new word in any `.md` goes in `.github/cspell.json`. |
 | Review and verify | The `review-gates` skill: it runs the gates in `review/gates.md` that the diff triggers, in that file's order, and writes the PR body's Review gates section, which CI checks. |

@@ -36,7 +36,9 @@ run the review gates on it before releasing — don't release over it.
 
 The bump defaults to the most severe bump named after the `→` on those
 PRs' **API change** lines (`None: prose-only` counts as `patch`). An argument that asks for less stops for
-Ezra.
+Ezra. A Breaking change stops for Ezra too until the chargeplus_partner
+and chargeplus_customer_web PRs for it are ready to merge with this
+release (they track `main`).
 
 ## 2. Release
 
@@ -64,5 +66,6 @@ gh release create "$NEW" --title "$NEW" --generate-notes \
   --notes-start-tag "$PREV" --verify-tag --latest
 ```
 
-Report `PREV → NEW+BUILD`, the release URL, and that the apps get it on
-their next `pub get`.
+Report `PREV → NEW+BUILD`, the release URL, and that chargeplus_partner
+and chargeplus_customer_web get it on their next `pub get` while
+chargeplus_customer needs a SHA bump PR.
