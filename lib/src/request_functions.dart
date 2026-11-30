@@ -171,6 +171,11 @@ class RequestFunctions {
   /// the full map according to [isResult]. Other effective statuses throw
   /// a [ServiceException].
   ///
+  /// For an error response, the first non-blank string in `message` and then
+  /// `msg` supplies the error text. If neither field qualifies, the error text
+  /// is null. It supplies [ApiServiceException.serverMessage] for statuses 400
+  /// and 422 and [ServiceException.message] for unmapped statuses.
+  ///
   /// Parameters:
   /// - [responseBody] The body of the HTTP response
   /// - [statusCode] The status code of the HTTP response
@@ -255,7 +260,7 @@ class RequestFunctions {
     }
 
     /// Throw a ServiceException based on the status code
-    /// and the 'message' field in the response body
+    /// and the error text in the response body
     /// and the 'displayMessageKey' field in the response body (if any)
     ///
     /// An error body does not always follow the envelope: a proxy, a WAF or
@@ -269,8 +274,8 @@ class RequestFunctions {
         : null;
     final displayMessageKey = key is String ? key : null;
 
-    final message = mappedResponse['message'] ?? mappedResponse['msg'];
-    final errorMessage = message is String ? message : null;
+    final errorMessage =
+        _usable(mappedResponse['message']) ?? _usable(mappedResponse['msg']);
 
     final exception = getException(
       statusCode: effectiveStatusCode,
@@ -281,9 +286,9 @@ class RequestFunctions {
     throw exception;
   }
 
-  /// [text] when it holds something besides whitespace, otherwise null.
-  static String? _usable(String? text) =>
-      text == null || text.trim().isEmpty ? null : text;
+  /// [value] when it is a non-blank string, otherwise null.
+  static String? _usable(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value : null;
 
   /// Returns a [ServiceException] based on the status code and error message
   ///
@@ -291,7 +296,8 @@ class RequestFunctions {
   /// - [statusCode] The status code
   /// - [errorMessage] The error message. For 400 and 422 it is exposed as
   /// [ApiServiceException.serverMessage] and never replaces the fixed
-  /// `message`; a blank value is treated as absent.
+  /// `message`; a blank value is treated as absent. Unmapped statuses use it
+  /// directly as [ServiceException.message], including null.
   static ServiceException getException({
     required num statusCode,
     String? errorMessage,
