@@ -33,12 +33,12 @@ void main() {
 
   for (final maps in [true, false]) {
     final shape = maps ? 'map' : 'list';
-    test('getResponse handles a 20,000-deep $shape body', () {
+    test('getResponse handles a 200,000-deep $shape body', () {
       final controller = StreamController<num>.broadcast();
       addTearDown(controller.close);
       expect(
         () => RequestFunctions.getResponse(
-          responseBody: _deepBody(20000, maps: maps),
+          responseBody: _deepBody(200000, maps: maps),
           statusCode: 200,
           uri: uri,
           statusController: controller,
@@ -48,12 +48,12 @@ void main() {
     });
   }
 
-  test('getResponse handles a 20,000-deep status in a 203 response', () {
+  test('getResponse handles a 200,000-deep status in a 203 response', () {
     final controller = StreamController<num>.broadcast();
     addTearDown(controller.close);
 
     final result = RequestFunctions.getResponse(
-      responseBody: _deepBody(20000, maps: false, field: 'status'),
+      responseBody: _deepBody(200000, maps: false, field: 'status'),
       statusCode: 203,
       uri: uri,
       statusController: controller,
