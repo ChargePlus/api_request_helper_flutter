@@ -213,7 +213,12 @@ class RequestFunctions {
     if (statusCode == 200 &&
         mappedResponse.containsKey('status') &&
         mappedResponse['status'] != 200) {
-      final bodyStatus = num.tryParse(mappedResponse['status'].toString());
+      final status = mappedResponse['status'];
+      final bodyStatus = switch (status) {
+        num() => status,
+        String() => num.tryParse(status),
+        _ => null,
+      };
       if (bodyStatus == null) {
         // No value: a status that is not a number is not trusted to be safe
         // to print.

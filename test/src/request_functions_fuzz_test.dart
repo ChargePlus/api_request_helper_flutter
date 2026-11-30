@@ -62,6 +62,21 @@ void main() {
     expect(result, isNull);
   });
 
+  test('getResponse rejects a 200,000-deep status in a 200 response', () {
+    final controller = StreamController<num>.broadcast();
+    addTearDown(controller.close);
+
+    expect(
+      () => RequestFunctions.getResponse(
+        responseBody: _deepBody(200000, maps: false, field: 'status'),
+        statusCode: 200,
+        uri: uri,
+        statusController: controller,
+      ),
+      throwsFormatException,
+    );
+  });
+
   for (final seed in seeds) {
     test('getResponse keeps its invariants (seed $seed)', () {
       final random = Random(seed);
