@@ -102,18 +102,39 @@ class ApiRequestHelper {
   static bool _isRedirect(int statusCode) =>
       const {301, 302, 303, 307, 308}.contains(statusCode);
 
-  Future<http.Response> _getOnWeb(Uri uri, Map<String, String> headers) async {
-    if (!_mayReceiveHeaders(uri)) return await http.get(uri);
+  Future<http.Response> _getOnWeb(Uri uri, Map<String, String> headers) {
+    if (!_mayReceiveHeaders(uri)) return http.get(uri);
 
-    final request = http.Request('GET', uri)
-      ..followRedirects = false
-      ..headers.addAll(headers);
+    return _send(http.Request('GET', uri)..headers.addAll(headers));
+  }
+
+  Future<http.Response> _send(http.BaseRequest request) async {
+    _applyWebRedirectPolicy(request);
     final client = http.Client();
     try {
       return await http.Response.fromStream(await client.send(request));
     } finally {
       client.close();
     }
+  }
+
+  void _applyWebRedirectPolicy(http.BaseRequest request) {
+    if (kIsWeb && _mayReceiveHeaders(request.url)) {
+      request.followRedirects = false;
+    }
+  }
+
+  Future<http.Response> _sendWithBody(
+    String method,
+    Uri uri,
+    Map<String, String>? headers,
+    String body,
+  ) {
+    // Headers first: the body setter adds a charset to the content type.
+    final request = http.Request(method, uri);
+    if (headers != null) request.headers.addAll(headers);
+    request.body = body;
+    return _send(request);
   }
 
   /// Convenient getter for status code
@@ -218,6 +239,14 @@ class ApiRequestHelper {
   /// Completing [abortTrigger] aborts the request at whatever stage it has
   /// reached: the connection closes and the call throws
   /// [http.RequestAbortedException].
+  ///
+  /// On the web, throws an [http.ClientException] on any redirect the
+  /// browser would follow (a 3xx with a `Location`) when the request carries
+  /// the default headers: always in debug and profile builds, and in release
+  /// builds only to a Charge+ host. Its message is the browser's generic
+  /// fetch failure, the same as for a network error. A release-build POST to
+  /// another host goes without them and follows redirects as the browser
+  /// does. The [http.ClientException] is not retried.
   Future<dynamic> post({
     required Uri uri,
     required Map<String, dynamic> data,
@@ -229,7 +258,7 @@ class ApiRequestHelper {
     Map<String, String>? extraHeaders,
     Future<void>? abortTrigger,
   }) async {
-    final isChargeplus = isChargeplusHost(uri.host);
+    final mayReceiveHeaders = _mayReceiveHeaders(uri);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -246,11 +275,12 @@ class ApiRequestHelper {
         uri: uri,
         data: data,
         method: 'POST',
-        headers: isChargeplus || kDebugMode || kProfileMode ? headers : {},
+        headers: mayReceiveHeaders ? headers : {},
         fileData: fileData,
         abortTrigger: abortTrigger,
       );
 
+      _applyWebRedirectPolicy(request);
       final response = await request.send().timeout(timeout);
       return RequestFunctions.getResponse(
         responseBody: await response.stream.bytesToString(),
@@ -261,13 +291,11 @@ class ApiRequestHelper {
         statusController: _controller,
       );
     } else {
-      final sentHeaders = isChargeplus || kDebugMode || kProfileMode
-          ? headers
-          : null;
+      final sentHeaders = mayReceiveHeaders ? headers : null;
       final body = jsonEncode(data);
       final response =
           await (abortTrigger == null
-                  ? http.post(uri, headers: sentHeaders, body: body)
+                  ? _sendWithBody('POST', uri, sentHeaders, body)
                   : _postAbortable(
                       uri,
                       headers: sentHeaders,
@@ -292,25 +320,28 @@ class ApiRequestHelper {
     required Map<String, String>? headers,
     required String body,
     required Future<void> abortTrigger,
-  }) async {
-    final client = http.Client();
-    try {
-      final request = http.AbortableRequest(
-        'POST',
-        uri,
-        abortTrigger: abortTrigger,
-      );
-      if (headers != null) request.headers.addAll(headers);
-      request.body = body;
-      return await http.Response.fromStream(await client.send(request));
-    } finally {
-      client.close();
-    }
+  }) {
+    final request = http.AbortableRequest(
+      'POST',
+      uri,
+      abortTrigger: abortTrigger,
+    );
+    if (headers != null) request.headers.addAll(headers);
+    request.body = body;
+    return _send(request);
   }
 
   /// Calls PATCH api which will emit [Future] dynamic
   ///
   /// Throws a [ServiceException] if response status code is not 200
+  ///
+  /// On the web, throws an [http.ClientException] on any redirect the
+  /// browser would follow (a 3xx with a `Location`) when the request carries
+  /// the default headers: always in debug and profile builds, and in release
+  /// builds only to a Charge+ host. Its message is the browser's generic
+  /// fetch failure, the same as for a network error. A release-build PATCH to
+  /// another host goes without them and follows redirects as the browser
+  /// does. The [http.ClientException] is not retried.
   Future<dynamic> patch({
     required Uri uri,
     required Map<String, dynamic> data,
@@ -320,7 +351,7 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
   }) async {
-    final isChargeplus = isChargeplusHost(uri.host);
+    final mayReceiveHeaders = _mayReceiveHeaders(uri);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -333,10 +364,11 @@ class ApiRequestHelper {
         uri: uri,
         data: data,
         method: 'PATCH',
-        headers: isChargeplus || kDebugMode || kProfileMode ? headers : {},
+        headers: mayReceiveHeaders ? headers : {},
         fileData: fileData,
       );
 
+      _applyWebRedirectPolicy(request);
       final response = await request.send().timeout(timeout);
 
       return RequestFunctions.getResponse(
@@ -348,15 +380,12 @@ class ApiRequestHelper {
         statusController: _controller,
       );
     } else {
-      final response = await http
-          .patch(
-            uri,
-            headers: isChargeplus || kDebugMode || kProfileMode
-                ? headers
-                : null,
-            body: jsonEncode(data),
-          )
-          .timeout(timeout);
+      final response = await _sendWithBody(
+        'PATCH',
+        uri,
+        mayReceiveHeaders ? headers : null,
+        jsonEncode(data),
+      ).timeout(timeout);
 
       return RequestFunctions.getResponse(
         responseBody: response.body,
@@ -372,6 +401,14 @@ class ApiRequestHelper {
   /// Calls PUT api which will emit [Future] dynamic
   ///
   /// Throws a [ServiceException] if response status code is not 200
+  ///
+  /// On the web, throws an [http.ClientException] on any redirect the
+  /// browser would follow (a 3xx with a `Location`) when the request carries
+  /// the default headers: always in debug and profile builds, and in release
+  /// builds only to a Charge+ host. Its message is the browser's generic
+  /// fetch failure, the same as for a network error. A release-build PUT to
+  /// another host goes without them and follows redirects as the browser
+  /// does. The [http.ClientException] is not retried.
   Future<dynamic> put({
     required Uri uri,
     required Map<String, dynamic> data,
@@ -381,7 +418,7 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
   }) async {
-    final isChargeplus = isChargeplusHost(uri.host);
+    final mayReceiveHeaders = _mayReceiveHeaders(uri);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -394,10 +431,11 @@ class ApiRequestHelper {
         uri: uri,
         data: data,
         method: 'PUT',
-        headers: isChargeplus || kDebugMode || kProfileMode ? headers : {},
+        headers: mayReceiveHeaders ? headers : {},
         fileData: fileData,
       );
 
+      _applyWebRedirectPolicy(request);
       final response = await request.send().timeout(timeout);
 
       return RequestFunctions.getResponse(
@@ -409,15 +447,12 @@ class ApiRequestHelper {
         statusController: _controller,
       );
     } else {
-      final response = await http
-          .put(
-            uri,
-            headers: isChargeplus || kDebugMode || kProfileMode
-                ? headers
-                : null,
-            body: jsonEncode(data),
-          )
-          .timeout(timeout);
+      final response = await _sendWithBody(
+        'PUT',
+        uri,
+        mayReceiveHeaders ? headers : null,
+        jsonEncode(data),
+      ).timeout(timeout);
 
       return RequestFunctions.getResponse(
         responseBody: response.body,
@@ -433,6 +468,14 @@ class ApiRequestHelper {
   /// Calls DELETE api which will emit [Future] dynamic
   ///
   /// Throws a [ServiceException] if response status code is not 200
+  ///
+  /// On the web, throws an [http.ClientException] on any redirect the
+  /// browser would follow (a 3xx with a `Location`) when the request carries
+  /// the default headers: always in debug and profile builds, and in release
+  /// builds only to a Charge+ host. Its message is the browser's generic
+  /// fetch failure, the same as for a network error. A release-build DELETE to
+  /// another host goes without them and follows redirects as the browser
+  /// does. The [http.ClientException] is not retried.
   Future<dynamic> delete({
     required Uri uri,
     Map<String, dynamic>? data,
@@ -441,7 +484,7 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
   }) async {
-    final isChargeplus = isChargeplusHost(uri.host);
+    final mayReceiveHeaders = _mayReceiveHeaders(uri);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -449,13 +492,12 @@ class ApiRequestHelper {
       contentType: contentType,
     );
 
-    final response = await http
-        .delete(
-          uri,
-          headers: isChargeplus || kDebugMode || kProfileMode ? headers : null,
-          body: jsonEncode(data),
-        )
-        .timeout(timeout);
+    final response = await _sendWithBody(
+      'DELETE',
+      uri,
+      mayReceiveHeaders ? headers : null,
+      jsonEncode(data),
+    ).timeout(timeout);
 
     return RequestFunctions.getResponse(
       responseBody: response.body,

@@ -1,6 +1,8 @@
 @TestOn('browser')
 library;
 
+import 'dart:async';
+
 import 'package:api_request_helper_flutter/api_request_helper_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,5 +65,69 @@ void main() {
         'platform': 'web',
       });
     });
+
+    final requests = <String, Future<dynamic> Function(Uri)>{
+      'POST': (uri) => helper.post(uri: uri, data: {}, isResult: false),
+      'abortable POST': (uri) => helper.post(
+        uri: uri,
+        data: {},
+        isResult: false,
+        abortTrigger: Completer<void>().future,
+      ),
+      'multipart POST': (uri) => helper.post(
+        uri: uri,
+        data: {'field': 'value'},
+        isResult: false,
+        contentType: ContentType.formData,
+      ),
+      'PATCH': (uri) => helper.patch(uri: uri, data: {}, isResult: false),
+      'multipart PATCH': (uri) => helper.patch(
+        uri: uri,
+        data: {'field': 'value'},
+        isResult: false,
+        contentType: ContentType.formData,
+      ),
+      'PUT': (uri) => helper.put(uri: uri, data: {}, isResult: false),
+      'multipart PUT': (uri) => helper.put(
+        uri: uri,
+        data: {'field': 'value'},
+        isResult: false,
+        contentType: ContentType.formData,
+      ),
+      'DELETE': (uri) => helper.delete(uri: uri, data: {}, isResult: false),
+    };
+
+    for (final MapEntry(key: method, value: send) in requests.entries) {
+      for (final status in [307, 308]) {
+        test(
+          '$method with default headers refuses a $status redirect',
+          () async {
+            final counter = source.resolve('/target-requests');
+            final before = (await http.get(counter)).body;
+
+            http.ClientException? failure;
+            try {
+              await send(source.resolve('/redirect-$status'));
+            } on http.ClientException catch (exception) {
+              failure = exception;
+            }
+
+            expect(
+              (await http.get(counter)).body,
+              before,
+              reason: 'Redirect target was contacted',
+            );
+            expect(failure, isA<http.ClientException>());
+          },
+        );
+      }
+
+      test(
+        '$method with default headers returns a direct 200 response',
+        () async {
+          expect(await send(source), {'platform': 'web'});
+        },
+      );
+    }
   });
 }
