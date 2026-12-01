@@ -38,8 +38,8 @@ class ApiRequestHelper {
   bool _mayReceiveHeaders(Uri uri) =>
       isChargeplusHost(uri.host) || kDebugMode || kProfileMode;
 
-  /// The most redirects [get] follows, as many as `dart:io` follows by
-  /// default.
+  /// The most redirects [get] and a native [post] follow, as many as
+  /// `dart:io` follows by default.
   static const _maxRedirects = 5;
 
   /// Sends a GET to [uri] and follows redirects one hop at a time, so that
@@ -55,11 +55,12 @@ class ApiRequestHelper {
   /// `https` for another scheme.
   Future<http.Response> _getFollowingRedirects(
     Uri uri,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, {
+    int firstHop = 0,
+  }) async {
     var target = uri;
     var hopHeaders = headers;
-    for (var hop = 0; ; hop++) {
+    for (var hop = firstHop; ; hop++) {
       final request = http.Request('GET', target)..followRedirects = false;
       if (_mayReceiveHeaders(target)) request.headers.addAll(hopHeaders);
       final client = http.Client();
@@ -70,33 +71,73 @@ class ApiRequestHelper {
         client.close();
       }
       if (!_isRedirect(response.statusCode)) return response;
-      final location = response.headers['location'];
-      if (location == null || location.isEmpty) {
-        throw http.ClientException('Redirect without a location', target);
-      }
+      final location = _locationOf(response, target);
       if (hop >= _maxRedirects) {
         throw http.ClientException('Redirect limit exceeded', target);
       }
-      final parsed = Uri.tryParse(location);
-      final next = parsed == null ? null : target.resolveUri(parsed);
-      if (next == null ||
-          !{'http', 'https'}.contains(next.scheme) ||
-          next.host.isEmpty) {
-        throw http.ClientException('Redirect to an invalid location', target);
-      }
-      if (target.scheme == 'https' && next.scheme != 'https') {
-        throw http.ClientException('Redirect from https refused', next);
-      }
-      if (next.host != target.host ||
-          next.scheme != target.scheme ||
-          next.port != target.port) {
-        hopHeaders = {
-          for (final MapEntry(:key, :value) in hopHeaders.entries)
-            if (key.toLowerCase() != 'authorization') key: value,
-        };
-      }
-      target = next;
+      (target, hopHeaders) = _nextHop(target, location, hopHeaders);
     }
+  }
+
+  static String _locationOf(http.BaseResponse response, Uri target) {
+    final location = response.headers['location'];
+    if (location == null || location.isEmpty) {
+      throw http.ClientException('Redirect without a location', target);
+    }
+    return location;
+  }
+
+  /// The hop after [target] for a redirect to [location], and the headers it
+  /// gets: [headers] without `Authorization` once the hop leaves the host,
+  /// scheme or port of [target].
+  static (Uri, Map<String, String>) _nextHop(
+    Uri target,
+    String location,
+    Map<String, String> headers,
+  ) {
+    final parsed = Uri.tryParse(location);
+    final next = parsed == null ? null : target.resolveUri(parsed);
+    if (next == null ||
+        !{'http', 'https'}.contains(next.scheme) ||
+        next.host.isEmpty) {
+      throw http.ClientException('Redirect to an invalid location', target);
+    }
+    if (target.scheme == 'https' && next.scheme != 'https') {
+      throw http.ClientException('Redirect from https refused', next);
+    }
+    if (next.host == target.host &&
+        next.scheme == target.scheme &&
+        next.port == target.port) {
+      return (next, headers);
+    }
+    return (
+      next,
+      {
+        for (final MapEntry(:key, :value) in headers.entries)
+          if (key.toLowerCase() != 'authorization') key: value,
+      },
+    );
+  }
+
+  /// On native builds, follows a POST's 303 the way [get] follows redirects:
+  /// the new location is fetched with a GET, and each hop gets [headers] only
+  /// if [_mayReceiveHeaders] allows its host.
+  ///
+  /// Returns null for any other response, and on the web, where the browser
+  /// handles redirects. Counts the 303 as the first of [_maxRedirects].
+  Future<http.Response?> _followSeeOther(
+    Uri uri,
+    http.BaseResponse response,
+    Map<String, String> headers,
+  ) async {
+    if (kIsWeb || response.statusCode != 303) return null;
+    if (response is http.StreamedResponse) await response.stream.drain<void>();
+    final (next, hopHeaders) = _nextHop(
+      uri,
+      _locationOf(response, uri),
+      headers,
+    );
+    return await _getFollowingRedirects(next, hopHeaders, firstHop: 1);
   }
 
   static bool _isRedirect(int statusCode) =>
@@ -109,7 +150,7 @@ class ApiRequestHelper {
   }
 
   Future<http.Response> _send(http.BaseRequest request) async {
-    _applyWebRedirectPolicy(request);
+    _applyRedirectPolicy(request);
     final client = http.Client();
     try {
       return await http.Response.fromStream(await client.send(request));
@@ -118,8 +159,11 @@ class ApiRequestHelper {
     }
   }
 
-  void _applyWebRedirectPolicy(http.BaseRequest request) {
-    if (kIsWeb && _mayReceiveHeaders(request.url)) {
+  /// On the web, a request that carries the default headers must not follow
+  /// redirects. On native builds, a POST's 303 is left to [_followSeeOther];
+  /// `dart:io` follows no other redirect of a request with a body.
+  void _applyRedirectPolicy(http.BaseRequest request) {
+    if (kIsWeb ? _mayReceiveHeaders(request.url) : request.method == 'POST') {
       request.followRedirects = false;
     }
   }
@@ -246,6 +290,10 @@ class ApiRequestHelper {
   /// reached: the connection closes and the call throws
   /// [http.RequestAbortedException].
   ///
+  /// On native builds, a 303 is followed with a GET, up to five redirects in
+  /// all, and the default headers go only to the hops allowed to receive
+  /// them, as [get] does. [abortTrigger] covers the POST only.
+  ///
   /// {@macro web_redirects}
   Future<dynamic> post({
     required Uri uri,
@@ -280,24 +328,33 @@ class ApiRequestHelper {
         abortTrigger: abortTrigger,
       );
 
-      _applyWebRedirectPolicy(request);
+      _applyRedirectPolicy(request);
       final response = await request.send().timeout(timeout);
+      final followed = await _followSeeOther(
+        uri,
+        response,
+        headers,
+      ).timeout(timeout);
       return RequestFunctions.getResponse(
-        responseBody: await response.stream.bytesToString(),
-        statusCode: response.statusCode,
+        responseBody: followed == null
+            ? await response.stream.bytesToString()
+            : utf8.decode(followed.bodyBytes),
+        statusCode: (followed ?? response).statusCode,
         isResult: isResult,
         uri: uri,
         data: data,
         statusController: _controller,
       );
     } else {
-      final response = await _sendWithBody(
+      final sent = await _sendWithBody(
         'POST',
         uri,
         mayReceiveHeaders ? headers : null,
         jsonEncode(data),
         abortTrigger: abortTrigger,
       ).timeout(timeout);
+      final response =
+          await _followSeeOther(uri, sent, headers).timeout(timeout) ?? sent;
 
       return RequestFunctions.getResponse(
         responseBody: response.body,
@@ -341,7 +398,7 @@ class ApiRequestHelper {
         fileData: fileData,
       );
 
-      _applyWebRedirectPolicy(request);
+      _applyRedirectPolicy(request);
       final response = await request.send().timeout(timeout);
 
       return RequestFunctions.getResponse(
@@ -402,7 +459,7 @@ class ApiRequestHelper {
         fileData: fileData,
       );
 
-      _applyWebRedirectPolicy(request);
+      _applyRedirectPolicy(request);
       final response = await request.send().timeout(timeout);
 
       return RequestFunctions.getResponse(
