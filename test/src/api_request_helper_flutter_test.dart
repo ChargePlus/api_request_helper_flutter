@@ -703,6 +703,21 @@ void main() {
       expect(sent, hasLength(6));
     });
 
+    test('refuses a 303 from https to http', () async {
+      final sent = <http.Request>[];
+      await expectLater(
+        postWith(sent, (_) => seeOther('http://api.chargeplus.co/plain')),
+        throwsA(
+          isA<http.ClientException>().having(
+            (e) => e.message,
+            'message',
+            'Redirect from https refused',
+          ),
+        ),
+      );
+      expect(sent, hasLength(1));
+    });
+
     test('fails on a 303 without a location', () async {
       final sent = <http.Request>[];
       await expectLater(
@@ -877,6 +892,40 @@ void main() {
         }
       });
     }
+
+    test('post sends the default headers to a 303 target on a Charge+ host '
+        'only', () async {
+      final requests = <http.BaseRequest>[];
+      await http.runWithClient(
+        () => ApiRequestHelper().post(
+          uri: other,
+          data: const {'a': 'b'},
+          userToken: 'test-token',
+        ),
+        () => MockClient((request) async {
+          requests.add(request);
+          if (request.method == 'POST') {
+            return http.Response(
+              '',
+              303,
+              headers: {'location': 'https://api.chargeplus.co/b'},
+            );
+          }
+          return http.Response(
+            jsonEncode({'status': 200, 'result': <String, dynamic>{}}),
+            200,
+          );
+        }),
+      );
+
+      final first = requests.first.headers.keys.map((k) => k.toLowerCase());
+      final second = requests.last.headers.keys.map((k) => k.toLowerCase());
+      for (final header in secretHeaders) {
+        expect(first, isNot(contains(header)), reason: header);
+      }
+      expect(second, containsAll(['x-api-key', 'x-api-token']));
+      expect(second, isNot(contains('authorization')));
+    });
 
     for (final name in ['readBytes', 'readBytesWithHeaders']) {
       Future<dynamic> read(Uri uri) => name == 'readBytes'
