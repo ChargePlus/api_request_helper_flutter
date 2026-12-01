@@ -171,8 +171,9 @@ class RequestFunctions {
   /// Handles the HTTP response and emits the effective status code.
   ///
   /// For an empty or whitespace-only body, emits the HTTP status code.
-  /// Statuses 200, 203, 204 and 214 return null when [isResult] is true
-  /// (the default), or an empty map otherwise. Other statuses throw a
+  /// Status 204 returns null when [isResult] is true (the default), or an
+  /// empty map otherwise. Statuses 200, 203 and 214 promise a body, so an
+  /// empty one throws a [FormatException]. Other statuses throw a
   /// [ServiceException] based on the HTTP status alone.
   ///
   /// A non-empty body must be a JSON object. For HTTP 200, a present body
@@ -208,8 +209,11 @@ class RequestFunctions {
   }) {
     if (responseBody.trim().isEmpty) {
       statusController.add(statusCode);
-      if (_successStatusCodes.contains(statusCode)) {
+      if (statusCode == 204) {
         return isResult ? null : <String, dynamic>{};
+      }
+      if (_successStatusCodes.contains(statusCode)) {
+        throw const FormatException('The response body is empty');
       }
       throw getException(
         statusCode: statusCode,

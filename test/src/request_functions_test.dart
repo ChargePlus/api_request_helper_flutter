@@ -349,9 +349,8 @@ void main() {
       tearDown(() => statusController.close());
 
       for (final (status, body, description) in [
-        (200, '', 'empty'),
         (204, '', 'empty'),
-        (200, ' \n\t', 'whitespace-only'),
+        (204, ' \n\t', 'whitespace-only'),
       ]) {
         for (final isResult in [true, false]) {
           test('$status $description body with isResult $isResult', () async {
@@ -366,6 +365,32 @@ void main() {
                 isResult: isResult,
               ),
               isResult ? isNull : equals(<String, dynamic>{}),
+            );
+            expect(await emittedStatus, status);
+          });
+        }
+      }
+
+      for (final status in [200, 203, 214]) {
+        for (final body in ['', ' \n\t']) {
+          test('$status with body ${json.encode(body)} throws a '
+              'FormatException and emits the status', () async {
+            final emittedStatus = statusController.stream.first;
+
+            expect(
+              () => RequestFunctions.getResponse(
+                responseBody: body,
+                statusCode: status,
+                uri: uri,
+                statusController: statusController,
+              ),
+              throwsA(
+                isA<FormatException>().having(
+                  (e) => e.message,
+                  'message',
+                  'The response body is empty',
+                ),
+              ),
             );
             expect(await emittedStatus, status);
           });
