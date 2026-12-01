@@ -278,9 +278,9 @@ class ApiRequestHelper {
   /// reached: the connection closes and the call throws
   /// [http.RequestAbortedException].
   ///
-  /// On native builds, a 303 is followed with a GET, up to five redirects in
-  /// all, and the default headers go only to the hops allowed to receive
-  /// them, as [get] does. [abortTrigger] covers the POST only.
+  /// On native builds, the call follows a 303 with a GET, up to five redirects
+  /// in all. As [get] does, it sends the default headers only to the hops
+  /// allowed to receive them. [abortTrigger] covers the POST only.
   ///
   /// {@macro web_redirects}
   Future<dynamic> post({
