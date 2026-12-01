@@ -113,6 +113,9 @@ void main() {
             uri: uri,
             statusController: controller,
           );
+          if (body.trim().isEmpty) {
+            expect(status, 204, reason: where());
+          }
         } on ServiceException {
           // Expected for error statuses.
         } on FormatException catch (error) {
