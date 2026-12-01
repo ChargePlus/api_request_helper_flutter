@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:api_request_helper_flutter/api_request_helper_flutter.dart';
+import 'package:exceptions_flutter/exceptions_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -717,6 +718,38 @@ void main() {
       );
       expect(sent, hasLength(1));
     });
+
+    final otherMethods = <String, Future<dynamic> Function(ApiRequestHelper)>{
+      'put': (h) => h.put(uri: start, data: const {'a': 'b'}),
+      'put form data': (h) => h.put(
+        uri: start,
+        data: const {'a': 'b'},
+        contentType: ContentType.formData,
+      ),
+      'patch': (h) => h.patch(uri: start, data: const {'a': 'b'}),
+      'patch form data': (h) => h.patch(
+        uri: start,
+        data: const {'a': 'b'},
+        contentType: ContentType.formData,
+      ),
+      'delete': (h) => h.delete(uri: start),
+    };
+    for (final MapEntry(key: name, value: call) in otherMethods.entries) {
+      test('$name does not follow a 303', () async {
+        final sent = <http.Request>[];
+        await expectLater(
+          http.runWithClient(
+            () => call(ApiRequestHelper()),
+            () => MockClient((request) async {
+              sent.add(request);
+              return seeOther('/done');
+            }),
+          ),
+          throwsA(isA<ServiceException>()),
+        );
+        expect(sent, hasLength(1));
+      });
+    }
 
     test('fails on a 303 without a location', () async {
       final sent = <http.Request>[];

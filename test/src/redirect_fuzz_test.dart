@@ -12,11 +12,11 @@ import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 /// Seeded redirect chains through every method on a native build. Every call
-/// either returns or throws an [Exception], never an [Error], sends at most
-/// six requests, never sends `Authorization` once the chain has left the
-/// first host, scheme or port, and in a release build never sends a secret
-/// header to a host outside Charge+. A failure prints the seed, the case and
-/// the chain.
+/// either returns or throws an [Exception], never an [Error], and sends at
+/// most six requests. Only a GET's redirects and a POST's 303 are followed.
+/// No request sends `Authorization` once the chain has left the first host,
+/// scheme or port, and in a release build no request sends a secret header to
+/// a host outside Charge+. A failure prints the seed, the case and the chain.
 void main() {
   const seeds = [1, 2, 3, 42, 4545];
   const secretHeaders = ['authorization', 'x-api-key', 'x-api-token'];
@@ -115,6 +115,13 @@ void main() {
             'seed=$seed case=$i $name outcome=$outcome\n'
             '${chain.join('\n')}';
         expect(sent.length, lessThanOrEqualTo(6), reason: reason);
+        if (sent.length > 1) {
+          final firstStatus = chain.first.split(' -> ').last.split(' ').first;
+          expect(name, anyOf('get', startsWith('post')), reason: reason);
+          if (name.startsWith('post')) {
+            expect(firstStatus, '303', reason: reason);
+          }
+        }
         for (final (index, request) in sent.indexed) {
           final keys = request.headers.keys.map((k) => k.toLowerCase());
           final first = sent.first.url;

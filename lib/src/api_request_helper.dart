@@ -76,9 +76,12 @@ class ApiRequestHelper {
     var response = await request.send();
     for (var hop = 0; ; hop++) {
       final status = response.statusCode;
-      if (!_isRedirect(status) || (method != 'GET' && status != 303)) {
-        return response;
-      }
+      final follows = switch (method) {
+        'GET' => _isRedirect(status),
+        'POST' => status == 303,
+        _ => false,
+      };
+      if (!follows) return response;
       await response.stream.drain<void>();
       final location = response.headers['location'];
       if (location == null || location.isEmpty) {
