@@ -38,8 +38,6 @@ class ApiRequestHelper {
   bool _mayReceiveHeaders(Uri uri) =>
       isChargeplusHost(uri.host) || kDebugMode || kProfileMode;
 
-  /// The most redirects [get] and a native [post] follow, as many as
-  /// `dart:io` follows by default.
   static const _maxRedirects = 5;
 
   /// Sends a GET to [uri] and follows redirects one hop at a time, so that
@@ -56,11 +54,11 @@ class ApiRequestHelper {
   Future<http.Response> _getFollowingRedirects(
     Uri uri,
     Map<String, String> headers, {
-    int firstHop = 0,
+    int redirectsSoFar = 0,
   }) async {
     var target = uri;
     var hopHeaders = headers;
-    for (var hop = firstHop; ; hop++) {
+    for (var hop = redirectsSoFar; ; hop++) {
       final request = http.Request('GET', target)..followRedirects = false;
       if (_mayReceiveHeaders(target)) request.headers.addAll(hopHeaders);
       final client = http.Client();
@@ -87,9 +85,6 @@ class ApiRequestHelper {
     return location;
   }
 
-  /// The hop after [target] for a redirect to [location], and the headers it
-  /// gets: [headers] without `Authorization` once the hop leaves the host,
-  /// scheme or port of [target].
   static (Uri, Map<String, String>) _nextHop(
     Uri target,
     String location,
@@ -119,12 +114,6 @@ class ApiRequestHelper {
     );
   }
 
-  /// On native builds, follows a POST's 303 the way [get] follows redirects:
-  /// the new location is fetched with a GET, and each hop gets [headers] only
-  /// if [_mayReceiveHeaders] allows its host.
-  ///
-  /// Returns null for any other response, and on the web, where the browser
-  /// handles redirects. Counts the 303 as the first of [_maxRedirects].
   Future<http.Response?> _followSeeOther(
     Uri uri,
     http.BaseResponse response,
@@ -137,7 +126,7 @@ class ApiRequestHelper {
       _locationOf(response, uri),
       headers,
     );
-    return await _getFollowingRedirects(next, hopHeaders, firstHop: 1);
+    return await _getFollowingRedirects(next, hopHeaders, redirectsSoFar: 1);
   }
 
   static bool _isRedirect(int statusCode) =>
@@ -159,13 +148,12 @@ class ApiRequestHelper {
     }
   }
 
-  /// On the web, a request that carries the default headers must not follow
-  /// redirects. On native builds, a POST's 303 is left to [_followSeeOther];
-  /// `dart:io` follows no other redirect of a request with a body.
   void _applyRedirectPolicy(http.BaseRequest request) {
-    if (kIsWeb ? _mayReceiveHeaders(request.url) : request.method == 'POST') {
-      request.followRedirects = false;
-    }
+    final webRequestWithHeaders = kIsWeb && _mayReceiveHeaders(request.url);
+    // `dart:io` follows a POST's 303 on its own and no other redirect of a
+    // request with a body.
+    final nativePost = !kIsWeb && request.method == 'POST';
+    if (webRequestWithHeaders || nativePost) request.followRedirects = false;
   }
 
   Future<http.Response> _sendWithBody(
