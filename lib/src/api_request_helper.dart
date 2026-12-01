@@ -40,126 +40,100 @@ class ApiRequestHelper {
 
   static const _maxRedirects = 5;
 
-  /// Sends a GET to [uri] and follows redirects one hop at a time, so that
-  /// every hop gets [headers] only if [_mayReceiveHeaders] allows its host.
-  /// Automatic redirects would carry the default headers to any host the
-  /// response points at.
+  /// Sends [request], whose default headers the caller has already gated on
+  /// [_mayReceiveHeaders].
   ///
-  /// As `dart:io` does, `Authorization` is dropped for the rest of the chain
-  /// once a hop goes to another host, scheme or port.
+  /// On the web, a request that carries the default headers does not follow
+  /// redirects: the browser would carry those headers to any host.
+  ///
+  /// On native builds, `dart:io` is not left to follow redirects: it would
+  /// carry the default headers to any host. The loop follows the redirects
+  /// `dart:io` would, every redirect of a GET and only a 303 of a POST, one
+  /// hop at a time, and every hop after the first is a GET. Each hop gets
+  /// [headers] only if [_mayReceiveHeaders] allows its host, and as
+  /// `dart:io` does, `Authorization` is dropped for the rest of the chain
+  /// once a hop goes to another host, scheme or port. The abort trigger of
+  /// an [http.Abortable] request covers every hop.
   ///
   /// Throws an [http.ClientException] after [_maxRedirects] redirects, for a
   /// redirect without a usable `location`, and when a redirect would leave
   /// `https` for another scheme.
-  Future<http.Response> _getFollowingRedirects(
-    Uri uri,
-    Map<String, String> headers, {
-    int redirectsSoFar = 0,
-  }) async {
-    var target = uri;
+  Future<http.StreamedResponse> _sendStreamed(
+    http.BaseRequest request,
+    Map<String, String> headers,
+  ) async {
+    if (kIsWeb) {
+      if (_mayReceiveHeaders(request.url)) request.followRedirects = false;
+      return await request.send();
+    }
+    request.followRedirects = false;
+    final abortTrigger = request is http.Abortable
+        ? request.abortTrigger
+        : null;
+    var method = request.method;
+    var target = request.url;
     var hopHeaders = headers;
-    for (var hop = redirectsSoFar; ; hop++) {
-      final request = http.Request('GET', target)..followRedirects = false;
-      if (_mayReceiveHeaders(target)) request.headers.addAll(hopHeaders);
-      final client = http.Client();
-      final http.Response response;
-      try {
-        response = await http.Response.fromStream(await client.send(request));
-      } finally {
-        client.close();
+    var response = await request.send();
+    for (var hop = 0; ; hop++) {
+      final status = response.statusCode;
+      if (!_isRedirect(status) || (method != 'GET' && status != 303)) {
+        return response;
       }
-      if (!_isRedirect(response.statusCode)) return response;
-      final location = _locationOf(response, target);
+      await response.stream.drain<void>();
+      final location = response.headers['location'];
+      if (location == null || location.isEmpty) {
+        throw http.ClientException('Redirect without a location', target);
+      }
       if (hop >= _maxRedirects) {
         throw http.ClientException('Redirect limit exceeded', target);
       }
-      (target, hopHeaders) = _nextHop(target, location, hopHeaders);
+      final parsed = Uri.tryParse(location);
+      final next = parsed == null ? null : target.resolveUri(parsed);
+      if (next == null ||
+          !const {'http', 'https'}.contains(next.scheme) ||
+          next.host.isEmpty) {
+        throw http.ClientException('Redirect to an invalid location', target);
+      }
+      if (target.scheme == 'https' && next.scheme != 'https') {
+        throw http.ClientException('Redirect from https refused', next);
+      }
+      if (next.host != target.host ||
+          next.scheme != target.scheme ||
+          next.port != target.port) {
+        hopHeaders = {
+          for (final MapEntry(:key, :value) in hopHeaders.entries)
+            if (key.toLowerCase() != 'authorization') key: value,
+        };
+      }
+      method = 'GET';
+      target = next;
+      final hopRequest =
+          (abortTrigger == null
+                ? http.Request(method, target)
+                : http.AbortableRequest(
+                    method,
+                    target,
+                    abortTrigger: abortTrigger,
+                  ))
+            ..followRedirects = false;
+      if (_mayReceiveHeaders(target)) hopRequest.headers.addAll(hopHeaders);
+      response = await hopRequest.send();
     }
-  }
-
-  static String _locationOf(http.BaseResponse response, Uri target) {
-    final location = response.headers['location'];
-    if (location == null || location.isEmpty) {
-      throw http.ClientException('Redirect without a location', target);
-    }
-    return location;
-  }
-
-  static (Uri, Map<String, String>) _nextHop(
-    Uri target,
-    String location,
-    Map<String, String> headers,
-  ) {
-    final parsed = Uri.tryParse(location);
-    final next = parsed == null ? null : target.resolveUri(parsed);
-    if (next == null ||
-        !{'http', 'https'}.contains(next.scheme) ||
-        next.host.isEmpty) {
-      throw http.ClientException('Redirect to an invalid location', target);
-    }
-    if (target.scheme == 'https' && next.scheme != 'https') {
-      throw http.ClientException('Redirect from https refused', next);
-    }
-    if (next.host == target.host &&
-        next.scheme == target.scheme &&
-        next.port == target.port) {
-      return (next, headers);
-    }
-    return (
-      next,
-      {
-        for (final MapEntry(:key, :value) in headers.entries)
-          if (key.toLowerCase() != 'authorization') key: value,
-      },
-    );
-  }
-
-  Future<http.Response?> _followSeeOther(
-    Uri uri,
-    http.BaseResponse response,
-    Map<String, String> headers,
-  ) async {
-    if (kIsWeb || response.statusCode != 303) return null;
-    if (response is http.StreamedResponse) await response.stream.drain<void>();
-    final (next, hopHeaders) = _nextHop(
-      uri,
-      _locationOf(response, uri),
-      headers,
-    );
-    return await _getFollowingRedirects(next, hopHeaders, redirectsSoFar: 1);
   }
 
   static bool _isRedirect(int statusCode) =>
       const {301, 302, 303, 307, 308}.contains(statusCode);
 
-  Future<http.Response> _getOnWeb(Uri uri, Map<String, String> headers) {
-    if (!_mayReceiveHeaders(uri)) return http.get(uri);
-
-    return _send(http.Request('GET', uri)..headers.addAll(headers));
-  }
-
-  Future<http.Response> _send(http.BaseRequest request) async {
-    _applyRedirectPolicy(request);
-    final client = http.Client();
-    try {
-      return await http.Response.fromStream(await client.send(request));
-    } finally {
-      client.close();
-    }
-  }
-
-  void _applyRedirectPolicy(http.BaseRequest request) {
-    final webRequestWithHeaders = kIsWeb && _mayReceiveHeaders(request.url);
-    // `dart:io` follows a POST's 303 on its own and no other redirect of a
-    // request with a body.
-    final nativePost = !kIsWeb && request.method == 'POST';
-    if (webRequestWithHeaders || nativePost) request.followRedirects = false;
-  }
+  Future<http.Response> _send(
+    http.BaseRequest request,
+    Map<String, String> headers,
+  ) async =>
+      await http.Response.fromStream(await _sendStreamed(request, headers));
 
   Future<http.Response> _sendWithBody(
     String method,
     Uri uri,
-    Map<String, String>? headers,
+    Map<String, String> headers,
     String body, {
     Future<void>? abortTrigger,
   }) {
@@ -167,9 +141,9 @@ class ApiRequestHelper {
     final request = abortTrigger == null
         ? http.Request(method, uri)
         : http.AbortableRequest(method, uri, abortTrigger: abortTrigger);
-    if (headers != null) request.headers.addAll(headers);
+    if (_mayReceiveHeaders(uri)) request.headers.addAll(headers);
     request.body = body;
-    return _send(request);
+    return _send(request, headers);
   }
 
   /// Convenient getter for status code
@@ -250,10 +224,14 @@ class ApiRequestHelper {
     );
 
     final retryOptions = RetryOptions(maxAttempts: maxAttempts);
-    final send = kIsWeb ? _getOnWeb : _getFollowingRedirects;
+    Future<http.Response> send() {
+      final request = http.Request('GET', uri);
+      if (_mayReceiveHeaders(uri)) request.headers.addAll(headers);
+      return _send(request, headers);
+    }
 
     final response = await retryOptions.retry(
-      () => send(uri, headers).timeout(timeout),
+      () => send().timeout(timeout),
       retryIf: (exception) =>
           exception is SocketException || exception is TimeoutException,
     );
@@ -280,7 +258,7 @@ class ApiRequestHelper {
   ///
   /// On native builds, the call follows a 303 with a GET, up to five redirects
   /// in all. As [get] does, it sends the default headers only to the hops
-  /// allowed to receive them. [abortTrigger] covers the POST only.
+  /// allowed to receive them. [abortTrigger] covers every hop.
   ///
   /// {@macro web_redirects}
   Future<dynamic> post({
@@ -316,33 +294,23 @@ class ApiRequestHelper {
         abortTrigger: abortTrigger,
       );
 
-      _applyRedirectPolicy(request);
-      final response = await request.send().timeout(timeout);
-      final followed = await _followSeeOther(
-        uri,
-        response,
-        headers,
-      ).timeout(timeout);
+      final response = await _sendStreamed(request, headers).timeout(timeout);
       return RequestFunctions.getResponse(
-        responseBody: followed == null
-            ? await response.stream.bytesToString()
-            : utf8.decode(followed.bodyBytes),
-        statusCode: (followed ?? response).statusCode,
+        responseBody: await response.stream.bytesToString(),
+        statusCode: response.statusCode,
         isResult: isResult,
         uri: uri,
         data: data,
         statusController: _controller,
       );
     } else {
-      final sent = await _sendWithBody(
+      final response = await _sendWithBody(
         'POST',
         uri,
-        mayReceiveHeaders ? headers : null,
+        headers,
         jsonEncode(data),
         abortTrigger: abortTrigger,
       ).timeout(timeout);
-      final response =
-          await _followSeeOther(uri, sent, headers).timeout(timeout) ?? sent;
 
       return RequestFunctions.getResponse(
         responseBody: response.body,
@@ -386,8 +354,7 @@ class ApiRequestHelper {
         fileData: fileData,
       );
 
-      _applyRedirectPolicy(request);
-      final response = await request.send().timeout(timeout);
+      final response = await _sendStreamed(request, headers).timeout(timeout);
 
       return RequestFunctions.getResponse(
         responseBody: await response.stream.bytesToString(),
@@ -401,7 +368,7 @@ class ApiRequestHelper {
       final response = await _sendWithBody(
         'PATCH',
         uri,
-        mayReceiveHeaders ? headers : null,
+        headers,
         jsonEncode(data),
       ).timeout(timeout);
 
@@ -447,8 +414,7 @@ class ApiRequestHelper {
         fileData: fileData,
       );
 
-      _applyRedirectPolicy(request);
-      final response = await request.send().timeout(timeout);
+      final response = await _sendStreamed(request, headers).timeout(timeout);
 
       return RequestFunctions.getResponse(
         responseBody: await response.stream.bytesToString(),
@@ -462,7 +428,7 @@ class ApiRequestHelper {
       final response = await _sendWithBody(
         'PUT',
         uri,
-        mayReceiveHeaders ? headers : null,
+        headers,
         jsonEncode(data),
       ).timeout(timeout);
 
@@ -490,7 +456,6 @@ class ApiRequestHelper {
     ContentType contentType = ContentType.json,
     Duration timeout = const Duration(minutes: 1),
   }) async {
-    final mayReceiveHeaders = _mayReceiveHeaders(uri);
     final packageInfo = await PackageInfo.fromPlatform();
     final headers = _createHeaders(
       packageInfo: packageInfo,
@@ -501,7 +466,7 @@ class ApiRequestHelper {
     final response = await _sendWithBody(
       'DELETE',
       uri,
-      mayReceiveHeaders ? headers : null,
+      headers,
       jsonEncode(data),
     ).timeout(timeout);
 

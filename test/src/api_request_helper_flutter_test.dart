@@ -405,11 +405,7 @@ void main() {
                 .having((r) => r.method, 'method', method)
                 .having((r) => r.url, 'url', uri)
                 .having((r) => r.body, 'body', body)
-                .having(
-                  (r) => r.followRedirects,
-                  'followRedirects',
-                  method != 'POST',
-                )
+                .having((r) => r.followRedirects, 'followRedirects', isFalse)
                 .having(
                   (r) => r.headers['Content-Type'],
                   'Content-Type',
@@ -642,6 +638,33 @@ void main() {
         expect(sent.last.headers['x-api-key'], isNotNull);
       });
     }
+
+    test('sends the redirect hop with the abort trigger', () async {
+      final abort = Completer<void>();
+      final sent = <http.BaseRequest>[];
+      await http.runWithClient(
+        () => ApiRequestHelper().post(
+          uri: start,
+          data: const {'a': 'b'},
+          abortTrigger: abort.future,
+        ),
+        () => _ScriptedClient(sent, (request) {
+          return request.method == 'POST' ? seeOther('/done') : ok();
+        }),
+      );
+
+      expect(sent.map((r) => r.method), ['POST', 'GET']);
+      for (final request in sent) {
+        expect(
+          request,
+          isA<http.Abortable>().having(
+            (r) => r.abortTrigger,
+            'abortTrigger',
+            same(abort.future),
+          ),
+        );
+      }
+    });
 
     test('drops Authorization once the 303 changes host', () async {
       final sent = <http.Request>[];
@@ -904,4 +927,22 @@ class _RecordingClient extends http.BaseClient {
 
   @override
   void close() => closed = true;
+}
+
+class _ScriptedClient extends http.BaseClient {
+  _ScriptedClient(this.sent, this.respond);
+
+  final List<http.BaseRequest> sent;
+  final http.Response Function(http.BaseRequest request) respond;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    sent.add(request);
+    final response = respond(request);
+    return http.StreamedResponse(
+      Stream.value(response.bodyBytes),
+      response.statusCode,
+      headers: response.headers,
+    );
+  }
 }
