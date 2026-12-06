@@ -25,7 +25,8 @@
     ]
   },
   "enabledPlugins": {
-    "pstack@cursor-plugins": true
+    "pstack@cursor-plugins": true,
+    "dart-flutter@dart-flutter": true
   },
   "extraKnownMarketplaces": {
     "cursor-plugins": {
@@ -37,6 +38,13 @@
           ".claude-plugin",
           "harness/pstack"
         ]
+      }
+    },
+    "dart-flutter": {
+      "source": {
+        "source": "github",
+        "repo": "flutter/agent-plugins",
+        "ref": "ff6d472ee66dbed566c4500edee460c94fde0a02"
       }
     }
   }
