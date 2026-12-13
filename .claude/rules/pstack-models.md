@@ -7,6 +7,7 @@
 #   The Codex pace needs that script, which lives on the user's machine, not in this repo. Where it is missing, use the Claude pace alone: workers stay on Claude (the swarm workers value) and the halving rule applies when the Claude pace is above 1.0.
 #   Workers go to the vendor with the lower pace: `codex`, or the swarm workers value below. If both are above 1.0, halve the worker count (at least 2) and say so.
 #   State both paces and the choice in one line before spawning.
+# No Fable: Fable is excluded from every role. Its old panel seat goes to Sonnet. If a role line is deleted, do not fall back to a skill default that names Fable.
 # defaults: 3
 # budget: small (medium)
 feature, refactoring: codex
@@ -14,7 +15,7 @@ bug-fix: codex
 perf-issue: codex
 hillclimb: codex
 judgment and prose: opus medium
-arena runners: fable low, opus low, codex
+arena runners: sonnet low, opus low, codex
 arena cross-judge pool: codex, opus low
 swarm workers: opus low
-interrogate reviewers: fable low, opus low, codex
+interrogate reviewers: sonnet low, opus low, codex
