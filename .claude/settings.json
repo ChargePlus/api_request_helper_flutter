@@ -10,6 +10,16 @@
             "statusMessage": "dart format"
           }
         ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_secrets.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" --post",
+            "statusMessage": "secrets output check"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -19,6 +29,18 @@
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/pstack_session_context.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\"",
             "statusMessage": "pstack context"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_secrets.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\"",
+            "statusMessage": "secrets guard"
           }
         ]
       }
@@ -32,12 +54,23 @@
       "source": {
         "source": "github",
         "repo": "cursor/plugins",
-        "ref": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9",
+        "ref": "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb",
         "sparsePaths": [
           ".claude-plugin",
           "harness/pstack"
         ]
       }
     }
+  },
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/*.pem)",
+      "Read(**/*.private)",
+      "Read(**/*.p12)",
+      "Read(**/*.jks)",
+      "Read(**/*.keystore)",
+      "Read(**/key.properties)"
+    ]
   }
 }
