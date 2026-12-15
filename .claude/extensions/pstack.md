@@ -187,7 +187,7 @@ stays on Claude.
   no `--in` runs on the main checkout, which needs it too.
 - This repo holds no secrets of its own. `.claude/hooks/guard_secrets.py`
   (Claude's hooks in `.claude/settings.json`, Codex's in `.codex/hooks.json`)
-  blocks `.env.*` (not `.env.example`), `*.pem`, `*.private`, signing keys
+  blocks `.env.*` (not `.env.example`, `.template`, `.templete` or `.sample`), `*.pem`, `*.private`, signing keys
   and secret values in output; `codex.sh` denies the same paths in the
   sandbox. Codex's read-only profile can still read sibling checkouts: a
   Codex consumer sweep briefs it to stay out of their key files.

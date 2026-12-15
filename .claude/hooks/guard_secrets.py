@@ -171,6 +171,9 @@ def deny_paths(project):
         yield from (os.path.join(root, rel) for rel in DENY_FILES)
         for pattern in DENY_GLOBS:
             yield from glob.glob(os.path.join(root, pattern))
+        for path in glob.glob(os.path.join(root, ".env.*")):
+            if SECRET_PATH.search(" " + os.path.basename(path)):
+                yield path
 
 
 def main():

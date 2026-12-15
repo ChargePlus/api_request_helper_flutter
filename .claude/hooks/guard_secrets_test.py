@@ -86,6 +86,11 @@ class GuardTest(unittest.TestCase):
         out = subprocess.run([sys.executable, GUARD, "--key-dirs", self.repo], capture_output=True, text=True).stdout
         self.assertIn(os.path.join(self.repo, ".env"), out.splitlines())
         self.assertNotIn(ENV_TOKEN, out)
+        for name in (".env.local", ".env.example"):
+            open(os.path.join(self.repo, name), "w").close()
+        out = subprocess.run([sys.executable, GUARD, "--key-dirs", self.repo], capture_output=True, text=True).stdout
+        self.assertIn(os.path.join(self.repo, ".env.local"), out.splitlines())
+        self.assertNotIn(os.path.join(self.repo, ".env.example"), out.splitlines())
 
 
 if __name__ == "__main__":
