@@ -22,7 +22,7 @@ the judgement.
 | Tests | any change under `lib/` or `test/` | see [Tests](#tests) |
 | Cleanup | any change under `lib/` or `test/` | `/pstack:no-comments`; the built-in `/simplify` too when the diff changes over ~100 lines under `lib/` |
 | Code review | any change under `lib/`, `test/`, `pubspec.yaml`, `analysis_options.yaml` or `.github/` | the built-in `/code-review` (it also checks CLAUDE.md rules), plus the [repo traps](#repo-traps) |
-| Adversarial review | any change under `lib/` | `/pstack:interrogate`, Codex as its non-Claude seat. Each adversary gets the [lenses](#edge-case-lenses) and the repo traps as its starting brief. See [Adversarial review](#adversarial-review). |
+| Adversarial review | any change under `lib/` | `/pstack:interrogate` (two Claude seats; Codex only when Ezra asks). Each adversary gets the [lenses](#edge-case-lenses) and the repo traps as its starting brief. See [Adversarial review](#adversarial-review). |
 | API compatibility | any change under `lib/` or to `pubspec.yaml` | classify the diff as **Additive**, **Behavior** or **Breaking** and name the bump: see [API compatibility](#api-compatibility) |
 | Consumer impact | the classification is Behavior or Breaking, or the diff changes any exported symbol | see [Consumer impact](#consumer-impact) |
 | Fuzz | the diff changes `RequestFunctions.getResponse`, `getException`, `redactSensitive` or `_isSensitiveKey`, header building (`_createHeaders`), or any other path that reads a response body | a seeded fuzz test: see [Fuzz](#fuzz) |
@@ -80,8 +80,9 @@ it sets `PackageInfo.setMockInitialValues` first.
 
 ## Adversarial review
 
-Codex takes interrogate's non-Claude seat as the `codex` subagent with
-`Mode: ask` (`.claude/agents/codex.md`). Put every adversary's findings
+The panel is two Claude seats (`interrogate reviewers` in
+`.claude/rules/pstack-models.md`); Codex joins only when Ezra asks, as the
+`codex` subagent with `Mode: ask` (`.claude/agents/codex.md`). Put every adversary's findings
 through interrogate's Verify step: a finding a run proves is confirmed, one
 a run disproves is dropped with the output, and one that cannot be run here
 is recorded as **verification-blocked** and triaged, never counted as
@@ -92,9 +93,9 @@ says so), ask Ezra to install it or trust the folder. Until it loads, do
 not skip the gate: run the panel by hand, one fresh subagent per entry of
 the `interrogate reviewers` line in `.claude/rules/pstack-models.md`, all
 in one message, each with the diff, the lenses, the repo traps and the
-instruction to break the change and prove each finding with a run. The
-Codex seat's brief skips the worker.md pair; a `CODEX UNAVAILABLE` reply
-drops the seat with a note. Write "interrogate (panel run by hand: pstack
+instruction to break the change and prove each finding with a run. If
+Ezra asked for a Codex seat, its brief skips the worker.md pair, and a
+`CODEX UNAVAILABLE` reply drops the seat with a note. Write "interrogate (panel run by hand: pstack
 not installed)" in the Review gates block. `/pstack:no-comments` and
 `/pstack:unslop` have no hand-run form: mark it ❌ blocked with the reason.
 

@@ -1,6 +1,6 @@
 ---
 name: codex
-description: "Codex as a subagent: runs a task on OpenAI Codex inside this repo's sandbox and returns Codex's own report. Use it wherever a pstack role names `codex` (code-writing delegates, swarm workers, arena runners, interrogate reviewers, cross-judge), for builds, resumes and reviews, for a second-opinion review of a diff, or for a read-only investigation of a checkout. The brief must say which checkout (absolute path) and, for builds, feature|bugfix, a camelCase name and the base branch. It never edits files itself."
+description: "Codex as a subagent: runs a task on OpenAI Codex inside this repo's sandbox and returns Codex's own report. Use it wherever a pstack role names `codex` (code-writing delegates, swarm workers, cross-judge, or a panel seat when the user asks), for builds, resumes and reviews, for a second-opinion review of a diff, or for a read-only investigation of a checkout. The brief must say which checkout (absolute path) and, for builds, feature|bugfix, a camelCase name and the base branch. It never edits files itself."
 tools: "Bash, Read, Write"
 model: haiku
 ---
