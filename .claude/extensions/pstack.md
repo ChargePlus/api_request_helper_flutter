@@ -122,7 +122,7 @@ hard stop.
 | Babysit | as written; it never rebases or merges. Take status from `gh pr checks <n>` and `gh pr view <n> --json mergeable,mergeStateStatus,reviewDecision` where the watcher needs `bun` and it is missing. |
 | Pause safely, Session pickup | as written. The resume note stays out of the repo (it is public): the scratchpad or an untracked file. |
 | Autonomous run, Autopilot-full | hard stops 1 and 2 still stop the run (park the item, note the question, take the next one), and hard stop 3 holds: where the playbook rebases and force-pushes, merge `develop` in instead |
-| `interrogate` | the lenses and repo traps in `gates.md` go into every adversary's brief; Codex is its non-Claude seat |
+| `interrogate` | the lenses and repo traps in `gates.md` go into every adversary's brief; two Claude seats, Codex only when the user asks |
 | `blast-radius` | the consumer-impact gate in `gates.md` (it names the consumers and how to search them) |
 | `reflect`, `correct` | the lesson also becomes a lint, CI check or test where it can, then leaves the repo traps |
 | `create-verification-skill`, `maintain-verification-skill` | none yet; the independent verdict's scratch consumer is the stand-in |
@@ -152,7 +152,7 @@ Every pstack subagent rule applies to it:
 
 - The kickoff starts with the `worker.md` pair above.
 - It runs in the background.
-- You own its work: read its diff and write your own summary.
+- You own its work: read its diff and every untracked file in full (`git diff` leaves them out), then write your own summary.
 - Parallel seats go in one message.
 - Each new round is a fresh subagent. The one exception is `Mode: resume`
   for a Codex build, whose worktree and thread are costly to move.
@@ -160,10 +160,10 @@ Every pstack subagent rule applies to it:
 **Roles.** Any role in `.claude/rules/pstack-models.md` may be `codex`.
 Where Codex is available, the code-writing roles (`feature, refactoring`,
 `bug-fix`, `perf-issue`, `hillclimb`) are `codex`, so pstack's "delegate
-the code to a subagent" steps go to Codex. Swarm workers go to Codex or to
-the `swarm workers` value, picked per swarm by the rule's swarm-pacing
-note. Panels keep Codex as their non-Claude seat; Codex counts as a vendor
-other than Claude, so it can be the cross-judge. `judgment and prose`
+the code to a subagent" steps go to Codex. Swarm workers go to Codex when `codex.sh available` exits 0, else to
+the `swarm workers` value, at most 2 at once (the rule's swarm-pacing
+note). Panels are 2 Claude seats; Codex is the cross-judge, and
+an interrogate seat only when the user asks. `judgment and prose`
 stays on Claude.
 
 **Spawning.**
@@ -186,8 +186,11 @@ stays on Claude.
 
 - A build needs `.codex/config.toml` on its base branch, and an `ask` with
   no `--in` runs on the main checkout, which needs it too.
-- This repo has no key files, so the sandbox carries no denies of its own.
-  Codex's read-only profile can still read sibling checkouts: a Codex
-  consumer sweep briefs it to stay out of their key files.
+- This repo holds no secrets of its own. `.claude/hooks/guard_secrets.py`
+  (Claude's hooks in `.claude/settings.json`, Codex's in `.codex/hooks.json`)
+  blocks `.env.*` (not `.env.example`), `*.pem`, `*.private`, signing keys
+  and secret values in output; `codex.sh` denies the same paths in the
+  sandbox. Codex's read-only profile can still read sibling checkouts: a
+  Codex consumer sweep briefs it to stay out of their key files.
 - Codex leaves its work uncommitted. Claude reviews, commits and opens the
   PR.

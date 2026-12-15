@@ -112,7 +112,7 @@ guard_args() { # <dir> [read-only]
   while IFS= read -r f; do
     [ -e "$f" ] && entries+="\"$f\"=\"deny\","
   done < <({ [ -f "$src/.claude/hooks/$GUARD" ] && python3 "$src/.claude/hooks/$GUARD" --key-dirs "$main_root"
-             printf '%s\n' ${DENY_PATHS[@]+"${DENY_PATHS[@]}"}; } 2>/dev/null)
+             printf '%s\n' ${DENY_PATHS[@]+"${DENY_PATHS[@]}"}; } 2>/dev/null | sort -u) # a repeated key breaks the TOML
   ARGS+=(-c "permissions.delegate-run.extends=\"$parent\"" -c 'default_permissions="delegate-run"')
   [ -n "$entries" ] && ARGS+=(-c "permissions.delegate-run.filesystem={${entries%,}}")
   return 0
@@ -173,12 +173,15 @@ EOF
 run_codex() { # <dir> <logdir> <codex args...>
   local dir=$1 log=$2
   shift 2
-  mkdir -p "$log/guard"
-  rm -f "$log/last.md"
-  : >"$log/events.jsonl"
-  : >"$log/stderr.txt"
-  echo "running" >"$log/state"
-  [ -n "$GUARD" ] && cp "$src/.claude/hooks/$GUARD" "$log/guard/$GUARD"
+  # Callers run this as `(run_codex ...) || rc=$?`, which turns errexit off
+  # in here, so every setup step checks itself.
+  { mkdir -p "$log/guard" && rm -f "$log/last.md" ${GUARD:+"$log/guard/$GUARD"} &&
+    : >"$log/events.jsonl" && : >"$log/stderr.txt" && echo "running" >"$log/state"; } ||
+    { echo "could not set up the run log in $log" >&2; exit 4; }
+  if [ -n "$GUARD" ]; then
+    cp "$src/.claude/hooks/$GUARD" "$log/guard/$GUARD" ||
+      { echo "could not pin the guard into $log/guard" >&2; exit 4; }
+  fi
   if (cd "$dir" && CODEX_GUARD=${GUARD:+$log/guard/$GUARD} codex exec "$@" --json -o "$log/last.md" \
       >>"$log/events.jsonl" 2>>"$log/stderr.txt" </dev/null); then
     echo "done" >"$log/state"
@@ -281,6 +284,10 @@ case "$cmd" in
     wt=$(eval "echo \"$WORKTREE\"") # name is validated above
     log="$runs/$name"
     [ -e "$wt" ] && { echo "worktree $wt already exists — use resume" >&2; exit 2; }
+    if [ -f "$log/branch" ] && [ "$(sed -n 1p "$log/branch")" != "$type/$name" ] && [ -e "$(sed -n 2p "$log/branch")" ]; then
+      echo "the name $name is in use by $(sed -n 1p "$log/branch"); pick another name" >&2
+      exit 2
+    fi
     git -C "$main_root" flow "$type" start "$name" "$BASE" --worktree-path "$wt" --no-cd -q --no-fetch || {
       echo "git flow could not create $type/$name (another start holding a git lock? retry)" >&2
       exit 2
