@@ -54,7 +54,7 @@
       "source": {
         "source": "github",
         "repo": "cursor/plugins",
-        "ref": "41e400932eca14f289e7db717a70455256b6d388",
+        "ref": "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb",
         "sparsePaths": [
           ".claude-plugin",
           "harness/pstack"

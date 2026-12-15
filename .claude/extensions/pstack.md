@@ -32,8 +32,7 @@ hard stop.
   `/pstack:setup-pstack` writes to the user-global `~/.claude/rules/`
   instead: after a re-run, move its output into the repo file and delete
   the global copy. The repo file puts `codex` in the code-writing roles and
-  in the non-Claude seat of `arena runners`, `interrogate reviewers` and
-  `arena cross-judge pool`.
+  the cross-judge pool; the panels are 2 Claude seats.
 - **Codex** is optional. Where it is installed, logged in and has trusted
   this repo (run `codex` once in the main checkout and accept the trust
   prompt), a role set to `codex` runs on it; see "Codex is a subagent".
