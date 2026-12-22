@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"${CODEX_GUARD:-$(git rev-parse --show-toplevel 2>/dev/null)/.claude/hooks/guard_secrets.py}\"; [ -f \"$g\" ] || { echo \"guard_secrets.py not found from $(pwd): blocking, the secrets check cannot run\" >&2; exit 2; }; exec python3 \"$g\"",
+            "statusMessage": "secrets guard"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"${CODEX_GUARD:-$(git rev-parse --show-toplevel 2>/dev/null)/.claude/hooks/guard_secrets.py}\"; [ -f \"$g\" ] || { echo \"guard_secrets.py not found from $(pwd): blocking, the secrets check cannot run\" >&2; exit 2; }; exec python3 \"$g\" --post",
+            "statusMessage": "secrets guard (output)"
+          }
+        ]
+      }
+    ]
+  }
+}
